@@ -720,6 +720,40 @@ Due to the need to have profiles of occupancy and consumption of buildings for s
 These tables are provided by ANNEX A of ISO EN 16798-1. 
 In the tool they are available here: [Table](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/src/pybuildingenergy/source/table_iso_16798_1.py)
 
+### Use profiles by period of the year and holiday calendar
+
+Occupancy, appliances, lighting, ventilation, heating and cooling profiles take a
+working-day and a weekend/holiday profile (24 values each). They can differ in some
+periods of the year, or be replaced by a full hourly series. The same keys work in
+`building_parameters` (`internal_gains` entries, `ventilation_profile`,
+`heating_profile`, `cooling_profile`) and per zone (`appliances_profile`,
+`occupants_profile`, `lighting_profile`, ...):
+
+```python
+{"name": "appliances", "full_load": 3.0,
+ "weekday": [...24...], "weekend": [...24...],           # rest of the year
+ "periods": [
+     {"name": "summer", "months": [6, 7, 8], "weekday": [...24...], "weekend": [...24...]},
+     {"name": "xmas", "from": "12-20", "to": "01-06", "weekday": [...], "weekend": [...]},
+ ]}
+
+"ventilation_profile": {"hourly": [...8760 values...]}   # one value per hour from Jan 1, 00:00
+```
+
+Periods may not overlap; dates are "MM-DD" with both ends included. National holidays
+use the weekend profile. A malformed profile (wrong length, negative or missing values,
+overlapping periods) raises `ValueError`.
+
+The holiday calendar comes from the `holidays` package (offline, no API key):
+
+- `building["country"]`: ISO code or English name ("AT", "Austria"), and optionally
+  `building["region"]` (e.g. "BZ" for Bolzano, "BY" for Bavaria) for regional holidays;
+- otherwise the country is found from the coordinates offline with the optional package
+  `reverse_geocode` (`pip install pybuildingenergy[geo]`);
+- `building["country_lookup"] = "nominatim"` uses the OpenStreetMap Nominatim service
+  instead (internet, no key, one request per location);
+- otherwise Italian holidays, with a warning.
+
 ## EN 16798-5-1 - Mechanical Ventilation AHU **(New)**
 
 A sensible, balanced-airflow air-handling-unit model based on EN 16798-5-1 can

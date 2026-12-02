@@ -1,3 +1,36 @@
+2.4.0 (2026-12-02)
+------------------
+
+Use profiles by period of the year and holiday calendar
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Profiles (occupancy, appliances, lighting, ventilation, heating, cooling) accept
+  ``periods``: working-day / weekend profiles for given months (``"months": [6, 7, 8]``)
+  or date ranges (``"from": "12-20", "to": "01-06"``, may wrap over the new year), and
+  ``hourly``: a full series of 8760 or 8784 values, read by date. Building and zone level.
+  Overlapping periods raise ValueError.
+- Malformed profiles (not 24 values, negative or NaN values, missing weekday / weekend)
+  raise ValueError. Up to 2.3.0 they were silently replaced by the default profiles.
+  Four example files had a 23- or 25-value always-on profile and ran with the occupancy
+  profile instead; fixed (``example_single_zone_free_floating.json``,
+  ``example_multizone_free_floating.json``; locally also the git-ignored FH_Poland_DC
+  files). Results of those examples change accordingly.
+- Holiday calendar: ``get_country_code_from_latlon`` called OpenCage with a placeholder
+  API key, so it always failed and Italian holidays were used everywhere (with an HTTP
+  request on every simulation). New ``resolve_holiday_calendar``: ``building["country"]``
+  (ISO code or English name; existing files with ``"country": "Austria"`` now use Austrian
+  holidays) and ``building["region"]`` for regional holidays; otherwise an offline lookup
+  from the coordinates with the optional package ``reverse_geocode``
+  (``pip install pybuildingenergy[geo]``); ``country_lookup="nominatim"`` for the
+  OpenStreetMap service (no key, cached per location); otherwise Italy with a
+  RuntimeWarning. Simulations outside Italy can change: weekday / holiday days follow the
+  local calendar.
+- ``HourlyProfileGenerator`` takes ``region`` and country names; the profile columns are
+  computed vectorised (identical values).
+- A malformed profile in the multizone simulation now raises instead of running the zone
+  with flat profiles.
+- Tests: ``tests/test_profiles_calendar.py``.
+
 2.3.0 (2026-11-27)
 ------------------
 

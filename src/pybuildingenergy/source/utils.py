@@ -4910,134 +4910,52 @@ class ISO52016:
         :return: dict category_profiles
         """
 
-        import numpy as np
+        from .generate_profile import has_profile, normalize_profile
 
         bt = building_object["building"]["building_type_class"]
-
-        # ---------------- helpers locali ----------------
-        def _get_schedule_pair_for_bt(bt_key, workdays_map, weekend_map, name):
-            """Give (weekday, weekend) from default dictionaries for the type bt_key."""
-            if bt_key not in workdays_map or bt_key not in weekend_map:
-                raise KeyError(f"{name}: '{bt_key}' not present in default profiles.")
-            wd = np.asarray(workdays_map[bt_key], dtype=float)
-            hd = np.asarray(weekend_map[bt_key], dtype=float)
-            if wd.shape != (24,) or hd.shape != (24,):
-                raise ValueError(f"{name}: default profiles must have 24 values.")
-            return wd, hd
-
-        def _pair_from_bui(profile_dict, name):
-            """
-            If profile_dict is present and valid, returns (weekday, weekend) as np.array(24).
-            Altrimenti ritorna None.
-            """
-            if not profile_dict:
-                return None
-            hd_raw = profile_dict.get("weekend", profile_dict.get("holiday"))
-            if "weekday" not in profile_dict or hd_raw is None:
-                return None
-            try:
-                wd = np.asarray(profile_dict["weekday"], dtype=float)
-                hd = np.asarray(hd_raw, dtype=float)
-            except Exception:
-                return None
-            if wd.shape != (24,) or hd.shape != (24,):
-                return None
-            return wd, hd
-
-        # ---------- OCCUPANCY ----------
-        # 1) try to read from BUI (internal_gains -> 'occupants'); 2) otherwise use default for bt
-        occ_entry = None
-        for g in building_object["building_parameters"].get("internal_gains", []):
-            if g.get("name") == "occupants":
-                occ_entry = g
-                break
-
-        if occ_entry is not None:
-            occ_pair = _pair_from_bui(occ_entry, "occupancy")
-            if occ_pair is not None:
-                occ_wd, occ_hd = occ_pair
-            else:
-                occ_wd, occ_hd = _get_schedule_pair_for_bt(
-                    bt, occupants_schedule_workdays, occupants_schedule_weekend, "occupancy"
-                )
-        else:
-            occ_wd, occ_hd = _get_schedule_pair_for_bt(
-                bt, occupants_schedule_workdays, occupants_schedule_weekend, "occupancy"
-            )
-
-        # ---------- APPLIANCES ----------
-        app_entry = None
-        for g in building_object["building_parameters"].get("internal_gains", []):
-            if g.get("name") == "appliances":
-                app_entry = g
-                break
-
-        if app_entry is not None:
-            app_pair = _pair_from_bui(app_entry, "appliances")
-            if app_pair is not None:
-                app_wd, app_hd = app_pair
-            else:
-                app_wd, app_hd = _get_schedule_pair_for_bt(
-                    bt, appliances_schedule_workdays, appliances_schedule_weekend, "appliances"
-                )
-        else:
-            app_wd, app_hd = _get_schedule_pair_for_bt(
-                bt, appliances_schedule_workdays, appliances_schedule_weekend, "appliances"
-            )
-
-        # ---------- LIGHTING ----------
-        lig_entry = None
-        for g in building_object["building_parameters"].get("internal_gains", []):
-            if g.get("name") == "lighting":
-                lig_entry = g
-                break
-
-        if lig_entry is not None:
-            lig_pair = _pair_from_bui(lig_entry, "lighting")
-            if lig_pair is not None:
-                lig_wd, lig_hd = lig_pair
-            else:
-                lig_wd, lig_hd = _get_schedule_pair_for_bt(
-                    bt, lighting_schedule_workdays, lighting_schedule_weekend, "lighting"
-                )
-        else:
-            lig_wd, lig_hd = _get_schedule_pair_for_bt(
-                bt, lighting_schedule_workdays, lighting_schedule_weekend, "lighting"
-            )
-
-        # ---------- VENTILATION / HEATING / COOLING ----------
-        # Rule: if no profiles in the BUI -> use the OCCUPANCY default profiles (occ_wd/occ_hd)
         bp = building_object["building_parameters"]
+        gains = bp.get("internal_gains", []) or []
 
-        # ventilation
-        pair = _pair_from_bui(bp.get("ventilation_profile"), "ventilation_profile")
-        if pair is None:
-            vent_wd, vent_hd = occ_wd.copy(), occ_hd.copy()   # <-- fallback a OCCUPANCY default
-        else:
-            vent_wd, vent_hd = pair
+        def _default(workdays_map, weekend_map, name):
+            """Default (weekday, weekend) profiles of the building type."""
+            if bt not in workdays_map or bt not in weekend_map:
+                raise KeyError(f"{name}: '{bt}' not present in default profiles.")
+            return normalize_profile((workdays_map[bt], weekend_map[bt]), f"{name} default")
 
-        # heating
-        pair = _pair_from_bui(bp.get("heating_profile"), "heating_profile")
-        if pair is None:
-            heat_wd, heat_hd = occ_wd.copy(), occ_hd.copy()   # <-- fallback a OCCUPANCY default
-        else:
-            heat_wd, heat_hd = pair
+        def _from_bui(entry, name):
+            """Profile given in the BUI, or None. Malformed profiles raise ValueError
+            (up to 2.3.0 they silently fell back to the defaults)."""
+            if not has_profile(entry):
+                return None
+            return normalize_profile(entry, name)
 
-        # cooling
-        pair = _pair_from_bui(bp.get("cooling_profile"), "cooling_profile")
-        if pair is None:
-            cool_wd, cool_hd = occ_wd.copy(), occ_hd.copy()   # <-- fallback a OCCUPANCY default
-        else:
-            cool_wd, cool_hd = pair
+        def _gain(gname):
+            for g in gains:
+                if g.get("name") == gname:
+                    return g
+            return None
 
-        # ---------- build category_profiles ----------
+        occ = _from_bui(_gain("occupants"), "internal_gains.occupants") or _default(
+            occupants_schedule_workdays, occupants_schedule_weekend, "occupancy"
+        )
+        app = _from_bui(_gain("appliances"), "internal_gains.appliances") or _default(
+            appliances_schedule_workdays, appliances_schedule_weekend, "appliances"
+        )
+        lig = _from_bui(_gain("lighting"), "internal_gains.lighting") or _default(
+            lighting_schedule_workdays, lighting_schedule_weekend, "lighting"
+        )
+        # Ventilation / heating / cooling: without a BUI profile, the occupancy profile.
+        vent = _from_bui(bp.get("ventilation_profile"), "ventilation_profile") or copy.deepcopy(occ)
+        heat = _from_bui(bp.get("heating_profile"), "heating_profile") or copy.deepcopy(occ)
+        cool = _from_bui(bp.get("cooling_profile"), "cooling_profile") or copy.deepcopy(occ)
+
         category_profiles = {
-            "ventilation": {"weekday": vent_wd, "holiday": vent_hd},
-            "heating":     {"weekday": heat_wd, "holiday": heat_hd},
-            "cooling":     {"weekday": cool_wd, "holiday": cool_hd},
-            "occupancy":   {"weekday": occ_wd,  "holiday": occ_hd},
-            "lighting":    {"weekday": lig_wd,  "holiday": lig_hd},
-            "appliances":  {"weekday": app_wd,  "holiday": app_hd},
+            "ventilation": vent,
+            "heating": heat,
+            "cooling": cool,
+            "occupancy": occ,
+            "lighting": lig,
+            "appliances": app,
         }
 
         return category_profiles
@@ -5138,7 +5056,7 @@ class ISO52016:
           - set `progress_log_every_steps` to an integer > 0 to emit periodic progress messages.
           - `progress_logger` can be any callable accepting a single string.
         """
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
 
         if validate and building_object.get("zones"):
             _mz_issues = _mz52016.validate_multizone_input(building_object)
@@ -5232,37 +5150,26 @@ class ISO52016:
                 {"Residential_apartment": [1.0] * 24},
             )
 
+        _profile_keys = ("weekday", "weekend", "holiday", "periods", "hourly")
+
         def _clone_profile_dict(profile_dict):
+            """Copy of the profile keys (weekday/weekend, periods, hourly), or None."""
             if not isinstance(profile_dict, dict):
                 return None
-            hd_raw = profile_dict.get("weekend", profile_dict.get("holiday"))
-            if "weekday" not in profile_dict or hd_raw is None:
-                return None
-            return {
-                "weekday": list(profile_dict["weekday"]),
-                # Keep "weekend" as canonical key in BUI-like payloads.
-                "weekend": list(hd_raw),
-            }
+            clone = {k: copy.deepcopy(profile_dict[k]) for k in _profile_keys if k in profile_dict}
+            return clone or None
 
         def _upsert_internal_gain_profile(internal_gains_list, gain_name, profile_dict):
             profile_clone = _clone_profile_dict(profile_dict)
             if profile_clone is None:
                 return
-            found = False
             for gain in internal_gains_list:
                 if gain.get("name") == gain_name:
-                    gain["weekday"] = profile_clone["weekday"]
-                    gain["weekend"] = profile_clone["weekend"]
-                    found = True
-                    break
-            if not found:
-                internal_gains_list.append(
-                    {
-                        "name": gain_name,
-                        "weekday": profile_clone["weekday"],
-                        "weekend": profile_clone["weekend"],
-                    }
-                )
+                    for k in _profile_keys:  # the zone profile replaces the whole schedule
+                        gain.pop(k, None)
+                    gain.update(profile_clone)
+                    return
+            internal_gains_list.append({"name": gain_name, **profile_clone})
 
         def _build_zone_profile_input(zone_obj):
             def _normalize_bt(bt_value):
@@ -5333,13 +5240,7 @@ class ISO52016:
             return aligned
 
         if use_profiles:
-            try:
-                country_calendar = get_country_code_from_latlon(
-                    building_object["building"]["latitude"],
-                    building_object["building"]["longitude"],
-                )
-            except Exception:
-                country_calendar = "IT"
+            holiday_calendar = resolve_holiday_calendar(building_object.get("building"))
 
             for zone_obj in zones_for_profiles:
                 zname = str(zone_obj.get("name", "main"))
@@ -5360,7 +5261,8 @@ class ISO52016:
                         lighting_schedule_weekend,
                     )
                     gen = HourlyProfileGenerator(
-                        country=country_calendar,
+                        country=holiday_calendar.country,
+                        region=holiday_calendar.region,
                         num_months=13,
                         category_profiles=category_profiles,
                     )
@@ -5372,6 +5274,8 @@ class ISO52016:
                         if col in aligned.columns:
                             arr = pd.to_numeric(aligned[col], errors="coerce").fillna(0.0).clip(lower=0.0)
                             zone_profiles[zname][col] = arr.values
+                except ValueError:
+                    raise  # malformed profile or holiday region: an input error, not a fallback
                 except Exception as exc:
                     # Fallback to flat profiles for this zone only, but say so: a silent
                     # fallback hid a missing import (all zones flat 1.0) up to 2.2.0.
@@ -7396,7 +7300,7 @@ class ISO52016:
                 One row per zone with heating/cooling annual needs in Wh
                 (plus explicit kWh columns) and specific values.
         """
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
         _latent_keys = (
             "latent_rh_humidification_pct", "latent_rh_dehumidification_pct", "latent_indoor_rh_pct",
             "latent_internal_fraction", "moisture_production_kg_s", "moisture_absorption_kg_s",
@@ -8696,7 +8600,7 @@ class ISO52016:
         hvac_control_variable="operative",
         **kwargs,
     ):
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
         """
         Calculation of energy needs according to equation (37) of ISO 52016:2017. Page 60.
 
@@ -8775,7 +8679,7 @@ class ISO52016:
             * **h_pli_eli**: ... result of function ``Conductance_node_of_element``
         """
 
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
         _sched = _make_sched_resolver(kwargs, iso16798_profiles)
         occupants_schedule_workdays = _sched("occupants_schedule_workdays", "occupants_schedule_workdays")
         occupants_schedule_weekend = _sched("occupants_schedule_weekend", "occupants_schedule_weekend")
@@ -9154,14 +9058,13 @@ class ISO52016:
             lighting_schedule_workdays,
             lighting_schedule_weekend,
             )
-        try:
-            country_calendar = get_country_code_from_latlon(
-                building_object["building"]["latitude"],
-                building_object["building"]["longitude"],
-            )
-        except Exception:
-            country_calendar = "IT"
-        gen = HourlyProfileGenerator(country=country_calendar, num_months=13, category_profiles=category_profiles)
+        holiday_calendar = resolve_holiday_calendar(building_object.get("building"))
+        gen = HourlyProfileGenerator(
+            country=holiday_calendar.country,
+            region=holiday_calendar.region,
+            num_months=13,
+            category_profiles=category_profiles,
+        )
         profile_df = gen.generate()
 
         def _has_energy(arrlike):
@@ -10253,7 +10156,7 @@ class ISO52016:
         sankey_graph=False,
         **kwargs,
     ):
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
         """
         Calcualation of energy needs according to the equation (37) of ISO 52016:2017. Page 60.
 
@@ -10321,7 +10224,7 @@ class ISO52016:
             * **h_pli_eli**: ... result of function ``Conductance_node_of_element``
 
         """
-        from .generate_profile import HourlyProfileGenerator, get_country_code_from_latlon  # lazy
+        from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
         _sched = _make_sched_resolver(kwargs, iso16798_profiles)
         occupants_schedule_workdays = _sched("occupants_schedule_workdays", "occupants_schedule_workdays")
         occupants_schedule_weekend = _sched("occupants_schedule_weekend", "occupants_schedule_weekend")
@@ -10720,14 +10623,13 @@ class ISO52016:
             lighting_schedule_workdays,
             lighting_schedule_weekend,
             )
-        try:
-            country_calendar = get_country_code_from_latlon(
-                building_object["building"]["latitude"],
-                building_object["building"]["longitude"],
-            )
-        except Exception:
-            country_calendar = "IT"
-        gen = HourlyProfileGenerator(country=country_calendar, num_months=13, category_profiles=category_profiles)
+        holiday_calendar = resolve_holiday_calendar(building_object.get("building"))
+        gen = HourlyProfileGenerator(
+            country=holiday_calendar.country,
+            region=holiday_calendar.region,
+            num_months=13,
+            category_profiles=category_profiles,
+        )
         profile_df = gen.generate()
 
         def _has_energy(arrlike):

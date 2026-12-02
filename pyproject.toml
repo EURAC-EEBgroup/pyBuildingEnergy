@@ -9,7 +9,7 @@ py-modules = []
 
 [project]
 name = "pybuildingenergy"
-version = "2.3.0"
+version = "2.4.0"
 description = "Energy Simulation of building using EN ISO 52000, EN ISO 15316, EN ISO 16798, EN ISO 12831, and more"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.md"]
@@ -74,6 +74,8 @@ Issues = "https://github.com/EURAC-EEBgroup/pyBuildingEnergy/issues"
 Changelog = "https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/CHANGELOG.rst"
 
 [project.optional-dependencies]
+# offline country lookup from the coordinates for the holiday calendar
+geo = ["reverse_geocode>=1.6"]
 gui = []
 cli = []
 dev = [

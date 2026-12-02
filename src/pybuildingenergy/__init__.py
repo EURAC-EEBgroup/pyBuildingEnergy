@@ -10,7 +10,7 @@ from importlib import import_module
 
 __author__ = "Daniele Antonucci, Ulrich Filippi Oberegger, Olga Somova"
 __email__ = "daniele.antonucci@eurac.edu"
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 
 _PUBLIC_IMPORTS = {
@@ -106,6 +106,8 @@ _PUBLIC_IMPORTS = {
     ),
     "HourlyProfileGenerator": (".source.generate_profile", "HourlyProfileGenerator"),
     "get_country_code_from_latlon": (".source.generate_profile", "get_country_code_from_latlon"),
+    "resolve_holiday_calendar": (".source.generate_profile", "resolve_holiday_calendar"),
+    "HolidayCalendar": (".source.generate_profile", "HolidayCalendar"),
     "CompositionResult": (".source.composer", "CompositionResult"),
     "build_catalog": (".source.composer", "build_catalog"),
     "print_catalog": (".source.composer", "print_catalog"),

@@ -98,3 +98,14 @@ their exact source commits have not been verified.
 * Fixes: EN 16798-9 ``MAX_TMP``, HYBRID free cooling on the wet bulb, unused
   ``minimum_part_load_ratio``, backup electricity in the rejected heat.
 * Details in CHANGELOG.rst.
+
+2.4.0 (2026-12-02)
+------------------
+* Use profiles by period of the year: ``periods`` (months or date ranges) with their own
+  working-day / weekend profiles, or a full ``hourly`` series, for occupancy, appliances,
+  lighting, ventilation, heating and cooling, at building and zone level.
+* Holiday calendar without API keys: ``building["country"]`` / ``building["region"]``,
+  offline lookup from the coordinates (optional ``reverse_geocode``, extra ``geo``) or
+  OpenStreetMap Nominatim; the previous OpenCage call always failed and used Italy.
+* Malformed profiles raise ValueError instead of falling back silently to the defaults.
+* Details in CHANGELOG.rst.
