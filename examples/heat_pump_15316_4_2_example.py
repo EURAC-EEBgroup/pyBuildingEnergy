@@ -442,7 +442,7 @@ def dhw_cold_water_temperature_C(scenario: str) -> float:
 
 # Both example buildings are residential, two-floor, 120 m2 useful-area houses.
 # The single-family dwelling curve is therefore used for both climates; the
-# Workalendar country still gives scenario-specific workday/holiday calendars.
+# country of the holidays package still gives scenario-specific workday/holiday calendars.
 SCENARIO_DHW_ANNEX_B_PROFILE = {
     "athens": "single_family_dwelling",
     "bolzano": "single_family_dwelling",
@@ -5068,7 +5068,7 @@ def parse_args(default_scenario: str = "athens") -> argparse.Namespace:
     parser.add_argument(
         "--dhw-calendar-country",
         default=None,
-        help="Workalendar country name for the DHW profile. Default: scenario-specific.",
+        help="Country (English name or ISO code, holidays package) for the DHW profile. Default: scenario-specific.",
     )
     parser.add_argument(
         "--dhw-design-method",

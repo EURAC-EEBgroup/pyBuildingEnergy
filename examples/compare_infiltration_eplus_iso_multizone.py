@@ -25,7 +25,7 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Confronta perdite/guadagni sensibili per infiltrazione tra "
+            "Compare sensible infiltration losses/gains between "
             "EnergyPlus (two_zone_ideal_24_2_fixedout.csv) e ISO multizona."
         )
     )
@@ -37,18 +37,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--iso-hourly-csv",
         default=str(PROJECT_ROOT / "result_test" / "multizone_v1_hourly.csv"),
-        help="CSV output orario ISO multizone (es. multizone_v1_hourly.csv).",
+        help="Hourly ISO multizone output CSV (e.g. multizone_v1_hourly.csv).",
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base per parsing Date/Time EnergyPlus.",
+        help="Base year for parsing the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--out-dir",
         default=str(PROJECT_ROOT / "result_test"),
-        help="Cartella output.",
+        help="Output folder.",
     )
     parser.add_argument(
         "--out-prefix",
@@ -150,7 +150,7 @@ def detect_iso_time_column(df: pd.DataFrame) -> str:
     if best_col is not None and best_ratio >= 0.8:
         return best_col
 
-    raise KeyError("Impossibile rilevare colonna tempo nel CSV ISO.")
+    raise KeyError("Cannot detect the time column in the ISO CSV.")
 
 
 def _find_infiltration_zones_ep(columns) -> Dict[str, Dict[str, str]]:
@@ -251,7 +251,7 @@ def build_report(
     fig.update_layout(
         template="plotly_white",
         hovermode="x unified",
-        title="Confronto infiltrazione sensibile: EnergyPlus vs ISO multizona",
+        title="Sensible infiltration comparison: EnergyPlus vs ISO multizone",
         height=1040,
     )
     fig.update_yaxes(title_text="W")
@@ -266,8 +266,8 @@ def build_report(
     fig_month.update_layout(
         template="plotly_white",
         barmode="group",
-        title="Energia mensile infiltrazione - perdite [kWh]",
-        xaxis_title="Mese",
+        title="Monthly infiltration energy - losses [kWh]",
+        xaxis_title="Month",
         yaxis_title="kWh",
         height=460,
     )
@@ -278,12 +278,12 @@ def build_report(
         "<style>body{font-family:Arial,sans-serif;margin:24px;}"
         "table{border-collapse:collapse;}th,td{padding:6px 8px;border:1px solid #ddd;}"
         "th{background:#f5f5f5;}</style></head><body>"
-        "<h1>Confronto infiltrazione sensibile (EnergyPlus vs ISO multizona)</h1>"
+        "<h1>Sensible infiltration comparison (EnergyPlus vs ISO multizone)</h1>"
         + fig.to_html(include_plotlyjs="cdn", full_html=False)
         + fig_month.to_html(include_plotlyjs=False, full_html=False)
-        + "<h2>Riepilogo annuale [kWh]</h2>"
+        + "<h2>Annual summary [kWh]</h2>"
         + summary.to_html(index=False, border=0)
-        + "<h2>Riepilogo mensile [kWh]</h2>"
+        + "<h2>Monthly summary [kWh]</h2>"
         + monthly.reset_index().rename(columns={"index": "month"}).to_html(index=False, border=0)
         + "</body></html>"
     )
@@ -305,14 +305,14 @@ def main() -> None:
 
     df_ep = pd.read_csv(ep_csv)
     if "Date/Time" not in df_ep.columns:
-        raise KeyError("Nel CSV EnergyPlus manca la colonna 'Date/Time'.")
+        raise KeyError("The EnergyPlus CSV has no 'Date/Time' column.")
     df_ep.index = parse_energyplus_datetime(df_ep["Date/Time"], year=args.year)
     df_ep = df_ep.loc[~df_ep.index.duplicated(keep="first")].sort_index()
     dt_s = infer_timestep_seconds(df_ep.index, default=3600.0)
 
     ep_infil_cols = _find_infiltration_zones_ep(df_ep.columns)
     if len(ep_infil_cols) == 0:
-        raise KeyError("Nessuna colonna infiltrazione trovata nel CSV EnergyPlus.")
+        raise KeyError("No infiltration column found in the EnergyPlus CSV.")
 
     df_iso = pd.read_csv(iso_csv)
     time_col = detect_iso_time_column(df_iso)
@@ -331,11 +331,11 @@ def main() -> None:
     iso_zones = sorted([c.removeprefix("T_air_") for c in df_iso.columns if c.startswith("T_air_")])
     ep_zones = sorted(ep_infil_cols.keys())
     if len(iso_zones) == 0:
-        raise KeyError("Nel CSV ISO non trovo colonne T_air_<zona>.")
+        raise KeyError("No T_air_<zone> columns found in the ISO CSV.")
     if len(ep_zones) != len(iso_zones):
         raise ValueError(
             f"Numero zone EP ({len(ep_zones)}) diverso da ISO ({len(iso_zones)}). "
-            "Aggiorna la mappatura zone nello script."
+            "Update the zone mapping in the script."
         )
     zone_map = dict(zip(ep_zones, iso_zones))
 
@@ -346,7 +346,7 @@ def main() -> None:
 
     common_idx = df_ep.index.intersection(df_iso.index)
     if len(common_idx) == 0:
-        raise ValueError("Nessun timestamp comune tra CSV EnergyPlus e CSV ISO.")
+        raise ValueError("No common timestamps between the EnergyPlus CSV and the ISO CSV.")
     df_ep = df_ep.reindex(common_idx)
     df_iso = df_iso.reindex(common_idx)
     t_out = pd.to_numeric(t_out_ep.reindex(common_idx), errors="coerce").interpolate(limit_direction="both")

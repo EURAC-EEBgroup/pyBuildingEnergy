@@ -113,7 +113,7 @@ def test_annual_load_within_annex_a3_range(case_number, result_fixture, metric, 
 
 @needs_annex_a3
 def test_case900_cooling_open_gap_does_not_grow(case900_result):
-    """Case 900 cooling is above its Table A3-4 range (about 2.94 MWh today).
+    """Case 900 cooling is above its Table A3-4 range (about 2.71 MWh today).
     Fail if it moves further away, without claiming compliance."""
     low, high = HIGH_MASS_ACCEPTANCE[900]["cooling"]
     assert low <= case900_result["Q_C"].sum() / 1e6 < 1.2 * high

@@ -69,8 +69,40 @@ def _series(df: pd.DataFrame, col: str, index) -> pd.Series:
     return pd.to_numeric(df[col], errors="coerce").fillna(0.0).reindex(index).fillna(0.0)
 
 
-def _distribution(cfg: Optional[dict], q_h, q_c, q_w, t_ext, dt) -> Dict[str, pd.Series]:
-    """EN 15316-3 distribution; ``None`` = no distribution losses (ideal)."""
+_RESERVED_DIS_COLUMNS = {"T_ext", "Q_H_kWh", "Q_C_kWh", "Q_W_kWh", "time_step_hours"}
+
+
+def _distribution_inputs(source, idx, zone: Optional[str] = None) -> pd.DataFrame:
+    """Hourly distribution inputs (EN 15316-3 Table 10 / ISO 52032-1 Table 8: water
+    temperatures such as ``theta_W_dis_hot_C``, part loads, pump modes, tapping data,
+    named ambient columns) from a DataFrame or a dict of scalars / series.  For a zone,
+    ``"<col>_<zone>"`` overrides ``"<col>"``."""
+    out = pd.DataFrame(index=idx)
+    if source is None:
+        return out
+    items = source.items() if isinstance(source, dict) else ((c, source[c]) for c in source.columns)
+    general, specific = {}, {}
+    for key, val in items:
+        key = str(key)
+        if zone is not None and key.endswith(f"_{zone}"):
+            specific[key[: -len(zone) - 1]] = val
+        else:
+            general[key] = val
+    for key, val in {**general, **specific}.items():
+        if key in _RESERVED_DIS_COLUMNS:
+            continue
+        if isinstance(val, (pd.Series, pd.DataFrame)):
+            out[key] = pd.Series(val.squeeze() if isinstance(val, pd.DataFrame) else val).reindex(idx).to_numpy()
+        elif np.ndim(val) == 0:
+            out[key] = val
+        else:
+            out[key] = np.asarray(val)
+    return out
+
+
+def _distribution(cfg: Optional[dict], q_h, q_c, q_w, t_ext, dt, extra=None) -> Dict[str, pd.Series]:
+    """EN 15316-3 distribution; ``None`` = no distribution losses (ideal).  ``extra``:
+    hourly distribution inputs (see ``_distribution_inputs``) added to the input frame."""
     idx = q_h.index
     zero = pd.Series(0.0, index=idx)
     if not cfg:
@@ -79,14 +111,21 @@ def _distribution(cfg: Optional[dict], q_h, q_c, q_w, t_ext, dt) -> Dict[str, pd
 
     cfg = copy.deepcopy(cfg)
     cfg.setdefault("demand_unit", "kWh")
-    ts = DistributionSystemCalculator(cfg).run_timeseries(pd.DataFrame(
+    frame = pd.DataFrame(
         {"T_ext": t_ext, "Q_H_kWh": q_h, "Q_C_kWh": q_c, "Q_W_kWh": q_w, "time_step_hours": dt},
-        index=idx)).timeseries
+        index=idx)
+    if extra is not None:
+        for col in extra.columns:
+            frame[col] = extra[col].to_numpy()
+    ts = DistributionSystemCalculator(cfg).run_timeseries(frame).timeseries
     out = {}
     for svc, q in (("H", q_h), ("C", q_c), ("W", q_w)):
-        block = {"H": "heating", "C": "cooling", "W": "dhw"}[svc]
+        # block names as accepted by DistributionSystemCalculator (DHW: "dhw" or the
+        # "domestic_hot_water" alias)
+        blocks = {"H": ("heating",), "C": ("cooling",), "W": ("dhw", "domestic_hot_water")}[svc]
         col = f"Q_{svc}_dis_in_kWh"
-        out[f"Q_{svc}_dis_in"] = _series(ts, col, idx) if (block in cfg and col in ts.columns) else q
+        configured = any(b in cfg for b in blocks)
+        out[f"Q_{svc}_dis_in"] = _series(ts, col, idx) if (configured and col in ts.columns) else q
     aux = zero.copy()
     for svc in ("H", "C", "W"):
         aux = aux + _series(ts, f"W_{svc}_dis_aux_kWh", idx).abs()
@@ -426,6 +465,7 @@ def simulate_multizone_system(
     emission_by_zone: Optional[dict] = None,
     dhw: Optional[dict] = None,
     couple_generator_capacity: bool = True,
+    distribution_inputs=None,
     **emission_kwargs,
 ) -> MultizoneSystemResult:
     """Multizone building with its heating/cooling(/DHW) system, see the module docstring.
@@ -433,7 +473,14 @@ def simulate_multizone_system(
     ``dhw``: demand spec of ``composer.dhw_demand_kwh`` (``daily_volume_l``,
     ``draw_temperature_C``, ``cold_water_temperature_C``) or an hourly series
     ``{"Q_W_kWh": series}``; used by the ``central`` (DHW on the same generator, no tank)
-    and ``combined`` (DHW tank) topologies.
+    and ``combined`` (DHW tank) topologies.  Hourly distribution inputs given in ``dhw``
+    (e.g. ``"theta_W_dis_hot_C"``, ``"V_tap_W"``) are passed to the distribution.
+
+    ``distribution_inputs`` (optional): hourly inputs of the distribution (EN 15316-3
+    Table 10 / ISO 52032-1 Table 8), as a DataFrame on the simulation index or a dict of
+    scalars / series: water temperatures (``theta_W_dis_hot_C``, ``theta_H_dis_supply_C`` ...),
+    ``beta_*_dis``, ``pump_mode_*``, tapping data, named ambient columns.  In ``per_zone``
+    a ``"<col>_<zone>"`` entry overrides ``"<col>"`` for that zone's distribution.
     """
     from .composer import dhw_demand_kwh, simulate_multizone_emission
 
@@ -484,6 +531,16 @@ def simulate_multizone_system(
     else:
         q_w = dhw_demand_kwh(idx, dhw)
 
+    # hourly distribution inputs: distribution_inputs, plus the Table 8 / Table 10 keys of dhw
+    from .composer import _DISTRIBUTION_HOURLY_INPUTS
+    dis_source = {}
+    if dhw is not None:
+        dis_source.update({k: v for k, v in dhw.items() if k in _DISTRIBUTION_HOURLY_INPUTS})
+    if distribution_inputs is not None:
+        dis_source.update(distribution_inputs if isinstance(distribution_inputs, dict)
+                          else {c: distribution_inputs[c] for c in distribution_inputs.columns})
+    dis_source = dis_source or None
+
     hourly = pd.DataFrame(index=idx)
     hourly["Q_H_em_in_kWh"] = sum(v[0] for v in per_zone.values())
     hourly["Q_C_em_in_kWh"] = sum(v[1] for v in per_zone.values())
@@ -516,7 +573,8 @@ def simulate_multizone_system(
 
     if topology == "central":
         dis = _distribution(system.get("distribution"), hourly["Q_H_em_in_kWh"],
-                            hourly["Q_C_em_in_kWh"], q_w, t_ext, dt)
+                            hourly["Q_C_em_in_kWh"], q_w, t_ext, dt,
+                            extra=_distribution_inputs(dis_source, idx))
         gen = _generation(system["generation"], dis["Q_H_dis_in"], dis["Q_W_dis_in"],
                           dis["Q_C_dis_in"], t_ext, dt)
         generators["central"] = gen
@@ -535,7 +593,8 @@ def simulate_multizone_system(
                 raise ValueError(f"per_zone: unknown zone {zn!r}")
             q_h_em, q_c_em = per_zone[zn]
             q_w_zn = q_w * float(spec.get("dhw_share", 0.0))
-            dis = _distribution(spec.get("distribution"), q_h_em, q_c_em, q_w_zn, t_ext, dt)
+            dis = _distribution(spec.get("distribution"), q_h_em, q_c_em, q_w_zn, t_ext, dt,
+                                extra=_distribution_inputs(dis_source, idx, zone=zn))
             gen = _generation(spec["generation"], dis["Q_H_dis_in"], dis["Q_W_dis_in"],
                               dis["Q_C_dis_in"], t_ext, dt)
             generators[zn] = gen
@@ -548,7 +607,8 @@ def simulate_multizone_system(
         if "storage" not in system or "dispatch" not in system:
             raise ValueError("topology 'combined' needs system['storage'] and system['dispatch']")
         dis = _distribution(system.get("distribution"), hourly["Q_H_em_in_kWh"],
-                            hourly["Q_C_em_in_kWh"], q_w, t_ext, dt)
+                            hourly["Q_C_em_in_kWh"], q_w, t_ext, dt,
+                            extra=_distribution_inputs(dis_source, idx))
         # The dispatch schedules the tank charging before the generator performance is
         # known.  If the generator delivers less than scheduled, the dispatch capacities are
         # scaled by the delivered/scheduled ratio of each service and the dispatch (tank

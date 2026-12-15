@@ -52,8 +52,8 @@ from report_energyplus_ventilation_transmission import (  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Genera un report HTML di confronto estivo tra EnergyPlus e ISO 52016 "
-            "per apporti interni, apporti solari, perdite per trasmissione e ventilazione."
+            "Write an HTML report comparing EnergyPlus and ISO 52016 in summer "
+            "for internal gains, solar gains, transmission and ventilation losses."
         )
     )
     parser.add_argument(
@@ -69,39 +69,39 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--example-py",
         default=str(SCRIPT_DIR / "multizone_free_floating_example.py"),
-        help="Script Python che contiene building_object.",
+        help="Python script containing building_object.",
     )
     parser.add_argument(
         "--weather-source",
         choices=["epw", "pvgis"],
         default="epw",
-        help="Sorgente meteo usata dal solver ISO.",
+        help="Weather source used by the ISO solver.",
     )
     parser.add_argument(
         "--weather-file",
         default=str(SCRIPT_DIR / "2020_Athens.epw"),
-        help="EPW usato per ricostruire i forcing e i carichi di ventilazione.",
+        help="EPW used to rebuild the forcing and the ventilation loads.",
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base per interpretare Date/Time EnergyPlus.",
+        help="Base year to interpret the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--date-from",
         default="2020-06-01",
-        help="Inizio periodo (YYYY-MM-DD).",
+        help="Start of the period (YYYY-MM-DD).",
     )
     parser.add_argument(
         "--date-to",
         default="2020-08-31",
-        help="Fine periodo (YYYY-MM-DD).",
+        help="End of the period (YYYY-MM-DD).",
     )
     parser.add_argument(
         "--out-dir",
         default=str(PROJECT_ROOT / "result_test"),
-        help="Cartella output.",
+        help="Output folder.",
     )
     parser.add_argument(
         "--out-prefix",
@@ -123,7 +123,7 @@ def _load_iso_hourly(path: Path) -> pd.DataFrame:
 def _load_energyplus_hourly(path: Path, year: int) -> pd.DataFrame:
     df = pd.read_csv(path)
     if "Date/Time" not in df.columns:
-        raise KeyError("Nel CSV EnergyPlus manca la colonna 'Date/Time'.")
+        raise KeyError("The EnergyPlus CSV has no 'Date/Time' column.")
     idx = parse_energyplus_datetime(df["Date/Time"], year=year)
     df = df.loc[idx.notna()].copy()
     df.index = pd.DatetimeIndex(idx[idx.notna()])
@@ -488,9 +488,9 @@ def main() -> None:
     hourly_iso = _filter_period(_load_iso_hourly(iso_csv), date_from, date_to)
     hourly_ep = _filter_period(_load_energyplus_hourly(ep_csv, year=args.year), date_from, date_to)
     if hourly_iso.empty:
-        raise ValueError("Il CSV ISO non contiene dati nel periodo selezionato.")
+        raise ValueError("The ISO CSV has no data in the selected period.")
     if hourly_ep.empty:
-        raise ValueError("Il CSV EnergyPlus non contiene dati nel periodo selezionato.")
+        raise ValueError("The EnergyPlus CSV has no data in the selected period.")
 
     iso_cat, iso_summary = build_iso_category_frame(
         building_object=building_object,

@@ -29,42 +29,42 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Genera un HTML con due grafici per zona: "
-            "temperature aria (EP vs multizone + esterna) "
-            "e consumi heating (EP vs multizone metodo 1)."
+            "Write an HTML file with two charts per zone: "
+            "air temperatures (EP vs multizone + outdoor) "
+            "and heating consumption (EP vs multizone method 1)."
         )
     )
     parser.add_argument(
         "--energyplus-csv",
         default=str(SCRIPT_DIR / "two_zone_ideal_24_2_fixedout.csv"),
-        help="Percorso CSV EnergyPlus.",
+        help="Path of the EnergyPlus CSV.",
     )
     parser.add_argument(
         "--multizone-csv",
         default="",
         help=(
-            "Percorso CSV multizone V1. Se omesso: examples/multizone_v1_hourly.csv "
-            "oppure result_test/multizone_v1_hourly.csv."
+            "Path of the multizone V1 CSV. If omitted: examples/multizone_v1_hourly.csv "
+            "or result_test/multizone_v1_hourly.csv."
         ),
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base usato per interpretare Date/Time EnergyPlus.",
+        help="Base year used to interpret the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--no-ep-shift",
         action="store_true",
         help=(
-            "Disabilita lo shift di -1h su Date/Time EnergyPlus "
-            "(utile se i timestamp sono gia in inizio intervallo)."
+            "Disable the -1 h shift of the EnergyPlus Date/Time "
+            "(useful if the timestamps already mark the start of the interval)."
         ),
     )
     parser.add_argument(
         "--multizone-time-column",
         default="",
-        help="Nome colonna tempo nel CSV multizone (default: autodetect).",
+        help="Name of the time column in the multizone CSV (default: autodetect).",
     )
     parser.add_argument(
         "--zone-map",
@@ -72,14 +72,14 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="MZ=EP",
         help=(
-            "Mappa zone esplicita. Esempio: --zone-map Z1=ZONEA_LIVING Z2=ZONEB_BEDROOM. "
-            "Se omesso, mappatura automatica per ordinamento."
+            "Explicit zone map. Example: --zone-map Z1=ZONEA_LIVING Z2=ZONEB_BEDROOM. "
+            "If omitted, automatic mapping by sort order."
         ),
     )
     parser.add_argument(
         "--out-html",
         default=str(SCRIPT_DIR / "energyplus_vs_multizone_consumi_temperatures.html"),
-        help="Percorso file HTML output.",
+        help="Path of the output HTML file.",
     )
     return parser.parse_args()
 
@@ -101,7 +101,7 @@ def detect_outdoor_temperature_column(columns: Iterable[str]) -> str:
         if "outdoor" in name and "drybulb" in name and "temperature" in name:
             return col
     raise KeyError(
-        "Nel CSV EnergyPlus non trovo una colonna di temperatura esterna drybulb."
+        "No outdoor dry-bulb temperature column found in the EnergyPlus CSV."
     )
 
 
@@ -158,7 +158,7 @@ def save_html_plot(
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
     except Exception:
-        print("[warn] plotly non disponibile, salto output HTML.")
+        print("[warn] plotly not available, skipping the HTML output.")
         return False
 
     dt_s = _infer_timestep_seconds(df_ep.index)
@@ -179,7 +179,7 @@ def save_html_plot(
 
     zone_items = list(zone_map.items())
     if not zone_items:
-        raise ValueError("Mappatura zone vuota.")
+        raise ValueError("Empty zone mapping.")
 
     fig = make_subplots(
         rows=len(zone_items),
@@ -285,7 +285,7 @@ def save_html_plot(
 
     fig.update_layout(
         title=(
-            "Confronto per zona: temperature interne/esterna e consumi heating "
+            "Comparison per zone: indoor/outdoor temperatures and heating consumption "
             "(EnergyPlus vs multizone metodo 1)"
         ),
         template="plotly_white",
@@ -326,13 +326,13 @@ def main() -> None:
 
     df_ep_raw = pd.read_csv(ep_path)
     if "Date/Time" not in df_ep_raw.columns:
-        raise KeyError("Colonna 'Date/Time' non trovata nel CSV EnergyPlus.")
+        raise KeyError("'Date/Time' column not found in the EnergyPlus CSV.")
 
     outdoor_col = detect_outdoor_temperature_column(df_ep_raw.columns)
     ep_air_cols, _ = detect_energyplus_temperature_columns(df_ep_raw.columns)
     if not ep_air_cols:
         raise ValueError(
-            "Nel CSV EnergyPlus non trovo colonne 'Zone Mean Air Temperature'."
+            "No 'Zone Mean Air Temperature' columns found in the EnergyPlus CSV."
         )
 
     df_ep_raw["timestamp"] = parse_energyplus_datetime(
@@ -344,7 +344,7 @@ def main() -> None:
     mz_time_col = detect_multizone_time_column(df_mz_raw, args.multizone_time_column)
     df_mz_raw["timestamp"] = pd.to_datetime(df_mz_raw[mz_time_col], errors="coerce")
     if df_mz_raw["timestamp"].isna().all():
-        raise ValueError("Timestamp multizone non parseabili.")
+        raise ValueError("Unparseable multizone timestamps.")
 
     mz_ts_valid = pd.DatetimeIndex(df_mz_raw["timestamp"].dropna())
     if len(mz_ts_valid) > 0:
@@ -357,9 +357,9 @@ def main() -> None:
     mz_air_cols, _ = detect_multizone_temperature_columns(df_mz_raw.columns)
     mz_hvac_cols = detect_multizone_hvac_columns(df_mz_raw.columns)
     if not mz_air_cols:
-        raise ValueError("Nel CSV multizone non trovo colonne 'T_air_*'.")
+        raise ValueError("No 'T_air_*' columns found in the multizone CSV.")
     if not mz_hvac_cols:
-        raise ValueError("Nel CSV multizone non trovo colonne 'Q_HVAC_*'.")
+        raise ValueError("No 'Q_HVAC_*' columns found in the multizone CSV.")
 
     zone_map = parse_zone_map(
         args.zone_map, list(mz_air_cols.keys()), list(ep_air_cols.keys())
@@ -368,14 +368,14 @@ def main() -> None:
     missing_hvac = [zone for zone in zone_map if zone not in mz_hvac_cols]
     if missing_hvac:
         raise ValueError(
-            "Mancano colonne Q_HVAC_* per zone multizone: "
+            "Missing Q_HVAC_* columns for multizone zones: "
             f"{sorted(missing_hvac)}"
         )
 
     df_mz = df_mz_raw.set_index("timestamp").sort_index()
     common_index = df_ep.index.intersection(df_mz.index)
     if len(common_index) == 0:
-        raise ValueError("Nessun timestamp comune tra CSV EnergyPlus e multizone.")
+        raise ValueError("No common timestamps between the EnergyPlus CSV and the multizone CSV.")
 
     df_ep = df_ep.loc[common_index]
     df_mz = df_mz.loc[common_index]

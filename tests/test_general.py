@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 @pytest.fixture
 def building_data():
-    """Fixture per i dati dell'edificio"""
+    """Fixture with the building data"""
     return {
         "building": {
             "name": "test-cy",
@@ -232,7 +232,7 @@ def building_data():
 
 @pytest.fixture
 def hvac_system_config():
-    """Fixture per la configurazione del sistema HVAC"""
+    """Fixture with the HVAC system configuration"""
     return {
         'emitter_type': 'Floor heating',
         'nominal_power': 8,
@@ -271,7 +271,7 @@ def hvac_system_config():
 
 @pytest.fixture
 def output_dir(tmp_path):
-    """Fixture per la directory di output temporanea"""
+    """Fixture with the temporary output directory"""
     test_output = tmp_path / "result_test"
     test_output.mkdir()
     return str(test_output)
@@ -282,13 +282,13 @@ def output_dir(tmp_path):
 # ==============================================================================
 
 def test_import_package():
-    """Test per verificare che il package sia importabile"""
+    """Check that the package can be imported"""
     import pybuildingenergy as pybui
     assert hasattr(pybui, "__version__")
 
 
 def test_check_heating_system_inputs(hvac_system_config):
-    """Test per la validazione degli input del sistema di riscaldamento"""
+    """Validation of the heating system inputs"""
     import pybuildingenergy as pybui
     
     res = pybui.check_heating_system_inputs(hvac_system_config)
@@ -300,7 +300,7 @@ def test_check_heating_system_inputs(hvac_system_config):
 
 
 def test_heating_system_calculator(hvac_system_config):
-    """Test per il calcolatore del sistema di riscaldamento"""
+    """Heating system calculator"""
     import pybuildingenergy as pybui
     
     calc = pybui.HeatingSystemCalculator(hvac_system_config)
@@ -1168,7 +1168,7 @@ def test_cooling_generation_uses_en14825_part_load_correction():
 
 @pytest.mark.parametrize("fix", [True, False])
 def test_sanitize_and_validate_bui(building_data, fix):
-    """Test per la validazione dei dati dell'edificio"""
+    """Validation of the building data"""
     import pybuildingenergy as pybui
     
     bui_result, report = pybui.sanitize_and_validate_BUI(building_data, fix=fix)
@@ -1176,13 +1176,13 @@ def test_sanitize_and_validate_bui(building_data, fix):
     assert bui_result is not None
     assert isinstance(report, list)
     
-    # Verifica che non ci siano errori critici
+    # Check that there are no critical errors
     errors = [e for e in report if e["level"] == "ERROR"]
     assert len(errors) == 0, f"Errori trovati: {errors}"
 
 
 def test_transparent_aggregation_uses_equivalent_geometry():
-    """Le finestre aggregate mantengono area coerente e parapetto non cumulato."""
+    """Aggregated windows keep a consistent area and a non-cumulated parapet."""
     import pybuildingenergy as pybui
 
     building_object = {
@@ -1229,7 +1229,7 @@ def test_transparent_aggregation_uses_equivalent_geometry():
 
 
 def test_transparent_aggregation_preserves_shading_for_identical_side_by_side_windows():
-    """L'ombreggiamento della finestra equivalente deve coincidere con quello della finestra tipo."""
+    """The shading of the equivalent window must match that of the typical window."""
     import pybuildingenergy as pybui
     from pybuildingenergy.source.functions import shading_reduction_factor
 
@@ -1514,7 +1514,7 @@ def test_ground_conductance_does_not_apply_outdoor_surface_coefficient():
 
 
 def test_shading_window_uses_geographical_gamma_for_north(monkeypatch):
-    """Per NV il gamma passato allo shading deve usare convenzione geografica (N=0)."""
+    """For NV the gamma passed to the shading must use the geographic convention (N=0)."""
     from pybuildingenergy.source import utils as utils_module
 
     captured_calls = []
@@ -1563,7 +1563,7 @@ def test_shading_window_uses_geographical_gamma_for_north(monkeypatch):
 
 
 def test_shading_window_filters_west_with_geographical_gamma(monkeypatch):
-    """Con gamma WV=270, una finestra a azimuth geografico 270 deve essere selezionata."""
+    """With gamma WV=270, a window at geographic azimuth 270 must be selected."""
     from pybuildingenergy.source import utils as utils_module
 
     captured_calls = []
@@ -1794,7 +1794,7 @@ def test_annex_f_obstacle_outside_skyline_segment_does_not_shade():
 
 
 def test_shading_reduction_factor_handles_wrapped_azimuth():
-    """L'azimuth 270 e -90 devono essere trattati come la stessa direzione."""
+    """Azimuths 270 and -90 must be treated as the same direction."""
     from pybuildingenergy.source.functions import shading_reduction_factor
 
     f_neg90, _ = shading_reduction_factor(
@@ -1825,14 +1825,14 @@ def test_shading_reduction_factor_handles_wrapped_azimuth():
 
 
 def test_shading_reduction_factor_is_invariant_if_phi_gamma_share_same_rotation():
-    """La funzione dipende dal relativo phi-gamma, non dal riferimento assoluto."""
+    """The function depends on the relative phi-gamma, not on the absolute reference."""
     from pybuildingenergy.source.functions import shading_reduction_factor
 
     f_geo, h_geo = shading_reduction_factor(
         alpha_sol_t=45.0,
-        phi_sol_t=0.0,     # geografico: Nord
+        phi_sol_t=0.0,     # geographic: North
         beta_k_t=90.0,
-        gamma_k_t=0.0,     # finestra Nord
+        gamma_k_t=0.0,     # North window
         D_k_ovh_q=0.8,
         L_k_ovh_q=0.1,
         elements_shading_type="horizontal_overhang",
@@ -1841,9 +1841,9 @@ def test_shading_reduction_factor_is_invariant_if_phi_gamma_share_same_rotation(
     )
     f_iso_shifted, h_iso_shifted = shading_reduction_factor(
         alpha_sol_t=45.0,
-        phi_sol_t=180.0,   # stessa direzione ma con offset +180
+        phi_sol_t=180.0,   # same direction but with a +180 offset
         beta_k_t=90.0,
-        gamma_k_t=180.0,   # stessa direzione ma con offset +180
+        gamma_k_t=180.0,   # same direction but with a +180 offset
         D_k_ovh_q=0.8,
         L_k_ovh_q=0.1,
         elements_shading_type="horizontal_overhang",
@@ -1856,7 +1856,7 @@ def test_shading_reduction_factor_is_invariant_if_phi_gamma_share_same_rotation(
 
 
 def test_multizone_longwave_exchange_matrix_is_symmetric_and_conservative():
-    """L'operatore radiativo multizone deve essere simmetrico e a somma-riga nulla."""
+    """The multizone radiative operator must be symmetric with zero row sums."""
     from pybuildingenergy.source.utils import ISO52016
 
     A = np.zeros((5, 5), dtype=float)
@@ -1875,7 +1875,7 @@ def test_multizone_longwave_exchange_matrix_is_symmetric_and_conservative():
 
 
 def test_multizone_surface_shading_factor_area_weighted_by_zone_orientation():
-    """Per superficie aggregata usa F_sh area-pesato delle finestre originali."""
+    """An aggregated surface uses the area-weighted F_sh of the original windows."""
     from pybuildingenergy.source.utils import ISO52016
 
     sim_df = pd.DataFrame(
@@ -1919,7 +1919,7 @@ def test_multizone_surface_shading_factor_area_weighted_by_zone_orientation():
 
 
 def test_multizone_example_ground_exchange_uses_ground_area(monkeypatch):
-    """L'output orario del terreno nell'esempio deve scalare con l'area a contatto col suolo."""
+    """The hourly ground output of the example must scale with the ground-contact area."""
     module_path = Path(__file__).resolve().parents[1] / "examples" / "multizone_free_floating_example.py"
     spec = importlib.util.spec_from_file_location("multizone_free_floating_example_test", module_path)
     module = importlib.util.module_from_spec(spec)
@@ -1972,7 +1972,7 @@ def test_multizone_example_ground_exchange_uses_ground_area(monkeypatch):
 
 
 def test_multizone_ground_flux_helpers_return_true_boundary_fluxes():
-    """I helper del solver devono aggregare il flusso reale sulla frontiera terreno."""
+    """The solver helpers must aggregate the actual flow at the ground boundary."""
     from pybuildingenergy.source.utils import (
         _build_multizone_ground_flux_links,
         _ground_fluxes_from_state,
@@ -2021,7 +2021,7 @@ def test_multizone_ground_flux_helpers_return_true_boundary_fluxes():
 
 
 def test_multizone_solver_exports_ground_flux_columns(monkeypatch):
-    """Il solver multizona deve esportare temperatura virtuale e flussi reali del terreno."""
+    """The multizone solver must export the virtual ground temperature and the actual ground flows."""
     from pybuildingenergy.source.utils import ISO52016
 
     sim_df = pd.DataFrame(
@@ -2145,10 +2145,10 @@ def test_multizone_solver_exports_ground_flux_columns(monkeypatch):
 
 
 def test_single_zone_opaque_surface_iso_type_does_not_ground_vertical_partitions():
-    """sky_view_factor==0 non deve classificare come terreno (GR) le superfici
-    verticali, in particolare le partizioni interne fra due zone; deve invece
-    continuare a farlo, per compatibilita', per le superfici orizzontali
-    (slab-on-ground) che non hanno un ``boundary`` esplicito."""
+    """sky_view_factor==0 must not classify vertical surfaces as ground (GR),
+    in particular internal partitions between two zones; it must still do so,
+    for compatibility, for horizontal surfaces (slab-on-ground) without an
+    explicit ``boundary``."""
     from pybuildingenergy.source.utils import _single_zone_opaque_surface_iso_type
 
     # Legacy slab-on-ground surfaces (no explicit `boundary`): unchanged,
@@ -2193,7 +2193,7 @@ def test_single_zone_opaque_surface_iso_type_does_not_ground_vertical_partitions
 
 
 def test_build_multizone_opaque_inside_flux_links_and_fluxes():
-    """I flussi opachi lato interno devono essere esportati con segno +surface->zone."""
+    """The opaque inside-face flows must be exported with sign +surface->zone."""
     from pybuildingenergy.source.utils import (
         _build_multizone_opaque_inside_flux_links,
         _opaque_inside_fluxes_from_state,
@@ -2253,7 +2253,7 @@ def test_build_multizone_opaque_inside_flux_links_and_fluxes():
 
 
 def test_multizone_solver_exports_opaque_inside_flux_columns(monkeypatch):
-    """Il solver multizona deve esportare i flussi opachi lato interno per superficie."""
+    """The multizone solver must export the opaque inside-face flows per surface."""
     from pybuildingenergy.source.utils import ISO52016
 
     sim_df = pd.DataFrame(
@@ -2362,7 +2362,7 @@ def test_multizone_solver_exports_opaque_inside_flux_columns(monkeypatch):
 
 
 def test_multizone_solver_exports_internal_partition_flux_columns_both_sides(monkeypatch):
-    """Una partizione INTERNAL fra due zone deve esportare il flusso su entrambi i lati."""
+    """An INTERNAL partition between two zones must export the flow on both sides."""
     from pybuildingenergy.source.utils import ISO52016
 
     sim_df = pd.DataFrame(
@@ -2637,7 +2637,7 @@ def test_multizone_solver_does_not_cache_global_ventilation_fallbacks_in_zones(m
 
 
 def test_temp_calculation_of_ground_supports_optional_energyplus_monthly_override(monkeypatch):
-    """L'override EnergyPlus deve essere opzionale e non alterare il ramo ISO di default."""
+    """The EnergyPlus override must be optional and leave the default ISO branch unchanged."""
     import pybuildingenergy.source.utils as utils_module
     from pybuildingenergy.source.utils import ISO52016
 
@@ -2696,7 +2696,7 @@ def test_temp_calculation_of_ground_supports_optional_energyplus_monthly_overrid
 
 
 def test_prepend_december_warmup_to_previous_year_keeps_multizone_warmup_explicit():
-    """Il warm-up di dicembre deve vivere nell'anno precedente, non sovrapporsi al dicembre attivo."""
+    """The December warm-up must belong to the previous year, not overlap the active December."""
     from pybuildingenergy.source.utils import _prepend_december_warmup_to_previous_year
 
     idx = pd.date_range("2020-01-01 00:00:00", "2020-12-31 23:00:00", freq="h")
@@ -2712,7 +2712,7 @@ def test_prepend_december_warmup_to_previous_year_keeps_multizone_warmup_explici
 
 
 def test_eplus_infiltration_ext_area_supports_optional_energyplus_like_area_mode():
-    """L'opzione energyplus_like deve includere anche superfici ground-like nell'ext_area."""
+    """The energyplus_like option must also include ground-like surfaces in ext_area."""
     from pybuildingenergy.source.ventilation import VentilationInternalGains
 
     building_outdoors_only = {
@@ -2771,7 +2771,7 @@ def test_eplus_infiltration_ext_area_supports_optional_energyplus_like_area_mode
 
 
 def test_eplus_infiltration_ext_area_supports_optional_wind_reduction_factor():
-    """La riduzione del vento deve essere opzionale e lasciare invariato il default."""
+    """The wind reduction must be optional and leave the default unchanged."""
     from pybuildingenergy.source.ventilation import VentilationInternalGains
 
     base_building = {
@@ -2820,7 +2820,7 @@ def test_eplus_infiltration_ext_area_supports_optional_wind_reduction_factor():
 
 
 def test_transmission_heat_transfer_coefficient_uses_geographical_orientation_mapping():
-    """Con azimuth 0 deve selezionare NV (non SV) nel calcolo Hd_zt_ztu."""
+    """With azimuth 0 it must select NV (not SV) in the Hd_zt_ztu calculation."""
     from pybuildingenergy.source.utils import ISO52016
 
     adj_zone = {
@@ -2843,8 +2843,8 @@ def test_transmission_heat_transfer_coefficient_uses_geographical_orientation_ma
 
 @pytest.mark.slow
 def test_single_adjacent_zone_unconditioned_path_runs(building_data):
-    """Una sola zona adiacente non riscaldata (adj_zones_present=True) deve
-    attraversare il ramo ISO 52016 senza UnboundLocalError su H_ztu_zones_df."""
+    """A single unheated adjacent zone (adj_zones_present=True) must go
+    through the ISO 52016 branch without an UnboundLocalError on H_ztu_zones_df."""
     import pybuildingenergy as pybui
 
     bui = copy.deepcopy(building_data)
@@ -2866,8 +2866,8 @@ def test_single_adjacent_zone_unconditioned_path_runs(building_data):
 
 
 def test_cooling_emission_sign_follows_en15316_2():
-    """Raffrescamento: theta_int,inc = theta_int,ini + SUM(delta) con delta negativi
-    (EN 15316-2 eq. 16, Table B.11); la perdita incorporata segue lo stesso segno (eq. 20)."""
+    """Cooling: theta_int,inc = theta_int,ini + SUM(delta) with negative deltas
+    (EN 15316-2 eq. 16, Table B.11); the embedded loss follows the same sign (eq. 20)."""
     import pandas as pd
     from pybuildingenergy.source.emission_15316_2 import EmissionSystemCalculator
 
@@ -3060,32 +3060,32 @@ def test_compute_step_exposes_backup_and_unmet_emission_energy():
 
 @pytest.mark.slow
 def test_iso52016_calculation(building_data, output_dir):
-    """Test per il calcolo ISO52016 (può richiedere tempo)"""
+    """ISO 52016 calculation (can take a while)"""
     import pybuildingenergy as pybui
     
-    # Validazione dati
+    # Data validation
     bui_checked, issues = pybui.sanitize_and_validate_BUI(building_data, fix=True)
     errors = [e for e in issues if e["level"] == "ERROR"]
     
-    assert len(errors) == 0, "Errori nella validazione dei dati"
+    assert len(errors) == 0, "Errors in data validation"
     
-    # Esegui calcolo
+    # Run calculation
     hourly_sim, annual_results_df = pybui.ISO52016.Temperature_and_Energy_needs_calculation(
         bui_checked,
         weather_source="pvgis"
     )
     
-    # Verifica risultati
+    # Check results
     assert hourly_sim is not None
     assert annual_results_df is not None
     assert len(hourly_sim) > 0
     assert len(annual_results_df) > 0
     
-    # Salva risultati
+    # Save results
     hourly_sim.to_csv(os.path.join(output_dir, "hourly_sim_test.csv"))
     annual_results_df.to_csv(os.path.join(output_dir, "annual_results_test.csv"))
     
-    # Verifica che i file siano stati creati
+    # Check that the files were created
     assert os.path.exists(os.path.join(output_dir, "hourly_sim_test.csv"))
     assert os.path.exists(os.path.join(output_dir, "annual_results_test.csv"))
 
@@ -3122,7 +3122,7 @@ def test_iso52016_calculation_climatedata(building_data, output_dir):
 
 
 def test_dhw_calculation():
-    """Test per il calcolo del fabbisogno di acqua calda sanitaria"""
+    """Domestic hot water need calculation"""
     import pybuildingenergy as pybui
     
     # Parametri
@@ -3140,7 +3140,7 @@ def test_dhw_calculation():
     sum_fractions = pd.DataFrame(hourly_fractions.sum())
     sum_fractions.columns = ["fractions"]
     
-    # Genera calendario
+    # Generate calendar
     calendar_nation = "Italy"
     italy_calendar = pybui.generate_calendar(calendar_nation, 2023)
     
@@ -3149,7 +3149,7 @@ def test_dhw_calculation():
     n_holidays = sum(italy_calendar['values'] == 'Holiday')
     total_days = italy_calendar.count().values[0]
     
-    # Calcolo DHW
+    # DHW calculation
     dhw_result = pybui.Volume_and_energy_DHW_calculation(
         n_workdays, n_weekends, n_holidays, sum_fractions, total_days, hourly_fractions,
         theta_W_draw,

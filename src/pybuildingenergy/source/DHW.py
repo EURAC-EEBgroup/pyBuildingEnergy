@@ -743,63 +743,60 @@ class DHWDesignLoadCalculator:
 #                           CALENDAR RESOLUTION (by nation name)
 # ================================================================================
 
-def get_calendar_by_name(nation_name: str):
+def get_calendar_by_name(nation_name: str, year: int | None = None, region: str | None = None):
     """
-    Return a Workalendar country instance given a human-readable nation name,
-    e.g. 'Italy'. Uses the registry when available; falls back to a small map.
+    Return the ``holidays`` calendar of a country given its English name or ISO code
+    (e.g. 'Italy', 'IT', 'ITA'); ``region`` is an optional subdivision code (e.g. 'BZ').
     """
-    try:
-        from workalendar.registry import registry
-        cal_cls = registry.get(nation_name)
-        if cal_cls is None:
-            raise KeyError(nation_name)
-        return cal_cls()
-    except Exception:
-        # Fallback for common EU countries (extend as needed)
-        try:
-            from workalendar.europe import Austria, France, Germany, Greece, Italy, Spain, Switzerland
-            fallback = {
-                "Austria": Austria,
-                "France": France,
-                "Germany": Germany,
-                "Greece": Greece,
-                "Italy": Italy,
-                "Spain": Spain,
-                "Switzerland": Switzerland,
-            }
-            return fallback[nation_name]()
-        except Exception as e:
-            raise ValueError(
-                f"Cannot resolve calendar for nation '{nation_name}'. "
-                "Ensure 'workalendar' is installed and the name is valid."
-            ) from e
+    import holidays
+
+    from .generate_profile import normalize_country
+
+    code = normalize_country(nation_name)
+    if code is None:
+        raise ValueError(
+            f"Cannot resolve calendar for nation '{nation_name}': not a country of the "
+            "holidays package (use an English name or an ISO 3166 code)."
+        )
+    years = None if year is None else [int(year)]
+    return holidays.country_holidays(code, subdiv=region, years=years)
+
+
+def _weekend_days(country_calendar) -> set:
+    """Weekly rest days of a ``holidays`` calendar (0 = Monday); Saturday-Sunday by default."""
+    return set(getattr(country_calendar, "weekend", None) or {5, 6})
 
 
 def generate_daily_calendar(year: int, month: int, country_calendar) -> dict:
-    """Generates daily status (Holiday, Working, Non-Working) for a given month/year."""
+    """Generates daily status (Holiday, Working, Non-Working) for a given month/year.
+
+    ``country_calendar`` is a ``holidays`` calendar (see :func:`get_calendar_by_name`):
+    public holidays are "Holiday", the weekly rest days "Non-Working", the others "Working".
+    """
     daily_calendar = {}
-    holidays = [h[0] for h in country_calendar.holidays(year)]
+    weekend = _weekend_days(country_calendar)
     for day in range(1, 32):
         try:
             current_date = date(year, month, day)
         except ValueError:
             break  # stop when month runs out of days
-        if current_date in holidays:
+        if current_date in country_calendar:
             status = "Holiday"
-        elif country_calendar.is_working_day(current_date):
-            status = "Working"
-        else:
+        elif current_date.weekday() in weekend:
             status = "Non-Working"
+        else:
+            status = "Working"
         daily_calendar[current_date.strftime("%Y-%m-%d")] = status
     return daily_calendar
 
 
-def generate_calendar(nation_name: str, year: int) -> pd.DataFrame:
+def generate_calendar(nation_name: str, year: int, region: str | None = None) -> pd.DataFrame:
     """
-    Create a calendar DataFrame for the full year for a given nation name.
+    Create a calendar DataFrame for the full year for a given nation name or ISO code,
+    with the public holidays of the ``holidays`` package (``region``: optional subdivision).
     Returns columns: ['days' (Timestamp), 'values' in {'Working','Non-Working','Holiday'}].
     """
-    cal = get_calendar_by_name(nation_name)
+    cal = get_calendar_by_name(nation_name, year, region)
 
     rows = []
     for month in range(1, 13):
@@ -807,20 +804,8 @@ def generate_calendar(nation_name: str, year: int) -> pd.DataFrame:
         for day, val in sorted(monthly.items()):
             rows.append((pd.to_datetime(day), val))
 
-    df = pd.DataFrame(rows, columns=["days", "values"]).dropna(subset=["days"])
-    df = df.sort_values("days").drop_duplicates(subset=["days"], keep="last").reset_index(drop=True)
-
-    # Ensure full coverage (if anything missing)
-    full_range = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
-    existing = set(df["days"].dt.normalize())
-    missing = [d for d in full_range if d.normalize() not in existing]
-    if missing:
-        def label_for(d):
-            return "Working" if cal.is_working_day(d) else "Holiday"
-        add_rows = [(d, label_for(d)) for d in missing]
-        df = pd.concat([df, pd.DataFrame(add_rows, columns=["days", "values"])], ignore_index=True)
-        df = df.sort_values("days").reset_index(drop=True)
-    return df
+    df = pd.DataFrame(rows, columns=["days", "values"])
+    return df.sort_values("days").reset_index(drop=True)
 
 
 

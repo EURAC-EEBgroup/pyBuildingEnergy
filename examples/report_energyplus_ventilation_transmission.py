@@ -28,35 +28,35 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Report HTML/tabella su ventilazione e trasmissione da output EnergyPlus, "
-            "con confronto opzionale verso ISO multizone."
+            "HTML report/table on ventilation and transmission from the EnergyPlus output, "
+            "with an optional comparison with ISO multizone."
         )
     )
     parser.add_argument(
         "--energyplus-csv",
         default=str(SCRIPT_DIR / "two_zone_ideal_24_2_fixedout.csv"),
-        help="Percorso CSV output EnergyPlus.",
+        help="Path of the EnergyPlus output CSV.",
     )
     parser.add_argument(
         "--iso-csv",
         default=str(PROJECT_ROOT / "result_test" / "multizone_v1_hourly.csv"),
-        help="Percorso CSV hourly ISO multizone (opzionale).",
+        help="Path of the hourly ISO multizone CSV (optional).",
     )
     parser.add_argument(
         "--epw-path",
         default=str(SCRIPT_DIR / "2020_Milan.epw"),
-        help="Percorso EPW per stimare i carichi di ventilazione (se non presenti direttamente in CSV).",
+        help="Path of the EPW to estimate the ventilation loads (if not directly in the CSV).",
     )
     parser.add_argument(
         "--idf-path",
         default="",
-        help="Percorso IDF (usato solo come riferimento nel report).",
+        help="Path of the IDF (used only as a reference in the report).",
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base per parsing Date/Time di EnergyPlus.",
+        help="Base year for parsing the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--out-dir",
@@ -141,7 +141,7 @@ def read_epw_drybulb(epw_path: Path, year: int = 2020) -> pd.Series:
             rows.append((ts, dry_bulb))
 
     if not rows:
-        raise ValueError("Impossibile leggere temperatura esterna da EPW.")
+        raise ValueError("Cannot read the outdoor temperature from the EPW.")
     out = pd.Series([v for _, v in rows], index=pd.DatetimeIndex([t for t, _ in rows]), name="T_out_epw_C")
     out = out[~out.index.duplicated(keep="first")].sort_index()
     return out
@@ -419,7 +419,7 @@ def main() -> None:
         raise FileNotFoundError(f"CSV EnergyPlus non trovato: {ep_csv}")
     df_ep = pd.read_csv(ep_csv)
     if "Date/Time" not in df_ep.columns:
-        raise KeyError("Colonna 'Date/Time' non trovata nel CSV EnergyPlus.")
+        raise KeyError("'Date/Time' column not found in the EnergyPlus CSV.")
     df_ep.index = parse_energyplus_datetime(df_ep["Date/Time"], year=args.year, shift_interval_end=True)
     df_ep = df_ep.loc[~df_ep.index.duplicated(keep="first")].sort_index()
     dt_h = infer_timestep_hours(df_ep.index, default=1.0)
@@ -441,19 +441,19 @@ def main() -> None:
         if t_out is not None:
             vent_ep = build_ventilation_from_flow(df_ep, t_out=t_out, dt_h=dt_h)
             if vent_ep is None:
-                missing_notes.append("Ventilazione non calcolabile: mancano sia energy variables che flow/temperature.")
+                missing_notes.append("Ventilation cannot be computed: both energy variables and flow/temperature are missing.")
             else:
                 missing_notes.append(
-                    "Ventilazione EnergyPlus stimata da portata infiltrazione + T aria zona + T esterna EPW (non da energia diretta)."
+                    "EnergyPlus ventilation estimated from infiltration flow + zone air T + EPW outdoor T (not from direct energy)."
                 )
         else:
-            missing_notes.append("Ventilazione non calcolabile: mancano variabili energia e EPW per stima da portata.")
+            missing_notes.append("Ventilation cannot be computed: energy variables and EPW for the flow-based estimate are missing.")
     else:
-        missing_notes.append("Ventilazione EnergyPlus calcolata da variabili energia dirette (J/h).")
+        missing_notes.append("EnergyPlus ventilation computed from direct energy variables (J/h).")
 
     trans_table = build_transmission_surface_table(df_ep)
     if trans_table is None:
-        missing_notes.append("Trasmissione per parete non disponibile: mancano colonne 'Surface ... Conduction Heat Transfer Energy'.")
+        missing_notes.append("Transmission per wall not available: 'Surface ... Conduction Heat Transfer Energy' columns are missing.")
 
     # Optional ISO comparison (ventilation only)
     vent_iso = None
@@ -466,13 +466,13 @@ def main() -> None:
             df_iso = df_iso.loc[~df_iso.index.isna()].set_index(df_iso.index).sort_index()
             vent_iso = build_iso_ventilation_estimate(df_iso, t_out=t_out)
             if vent_iso is None:
-                missing_notes.append("Confronto ISO ventilazione non disponibile: colonne H_ve_*/T_air_* mancanti.")
+                missing_notes.append("ISO ventilation comparison not available: H_ve_*/T_air_* columns missing.")
         except Exception as exc:
             missing_notes.append(f"Errore lettura ISO CSV ({iso_csv}): {exc}")
     elif not iso_csv.exists():
         missing_notes.append(f"CSV ISO non trovato (opzionale): {iso_csv}")
     elif t_out is None:
-        missing_notes.append("Confronto ISO ventilazione saltato: manca T esterna (EPW).")
+        missing_notes.append("ISO ventilation comparison skipped: outdoor T (EPW) missing.")
 
     # Summary table
     summary_rows = []

@@ -12,20 +12,20 @@
 > **Validation of the ISO 52016-1 hourly engine (October 2026)**
 >
 > **ANSI/ASHRAE Standard 140-2023, Section 7: both Thermal Fabric test groups pass the Annex A3 criteria (Table A3-14)** —
-> **Low Mass 20/21 ranges met (18 required), High Mass 17/19 (17 required), cases 600–695 and 900–995.**
+> **Low Mass 21/21 ranges met (18 required), High Mass 17/19 (17 required), cases 600–695 and 900–995.**
 > Scripts: [`examples/ashrae140_bestest/`](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/tree/master/examples/ashrae140_bestest/) · reports: [`examples/ashrae140_bestest/reports/index.html`](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/examples/ashrae140_bestest/reports/index.html)
 >
 > **EN ISO 52016-1:2017, Section 7.2 verification cases (600, 640, 900, 940, 600FF, 900FF): 7 of 8 annual heating/cooling needs within ±10% of Tables 28–29, annual mean operative temperature within 0.4 K in all six cases**
 > (ISO 52016-1 defines no pass/fail tolerance; the one value above ±10% is Case 640 cooling, +10.3%).
 > Scripts: [`examples/iso52016_bestest/`](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/tree/master/examples/iso52016_bestest/) · reports: [`examples/iso52016_bestest/reports/index.html`](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/examples/iso52016_bestest/reports/index.html)
 >
-> **ANSI/ASHRAE Standard 140-2023, Section 11: air-side HVAC equipment (EN 16798-5-1 air handling unit) — 10 cases, coil loads within 2% of the quasi-analytical solution (latent loads within 3.1%)**
+> **ANSI/ASHRAE Standard 140-2023, Section 11: air-side HVAC equipment (EN 16798-5-1 air handling unit) — 10 cases, coil loads within 2% of the quasi-analytical solution (latent loads within 3.1%); 9/9 applicable Annex A3 ranges met (Tables A3-9 to A3-11)**
 > Four-pipe fan-coil AE101, AE103, AE104 and single-zone AE201, AE203–AE206, AE226, AE245 (economizer cases with the outdoor air fraction imposed).
 > Not yet possible with the current library: constant-volume terminal reheat AE301–AE345, variable-air-volume AE401–AE445 and the economizer control logic.
 > Test: [`tests/test_ashrae140_airside_ae.py`](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/tests/test_ashrae140_airside_ae.py) · details: [Air-side HVAC equipment](#ashrae-140-2023-section-11---air-side-hvac-equipment-new)
 >
 > **Some sources are omitted on purpose: we are not authorized to share parts, tables or limits of these standards.**
-> The ASHRAE 140 acceptance-range values (ANSI/ASHRAE Standard 140-2023, Annex A3, Tables A3-1 to A3-4), the Section 11 reference results and example-program ranges, and the ISO 52016-1
+> The ASHRAE 140 acceptance-range values (ANSI/ASHRAE Standard 140-2023, Annex A3, Tables A3-1 to A3-4 and A3-9 to A3-11), the Section 7 and Section 11 example-program results, the Section 11 reference results, and the ISO 52016-1
 > reference results (EN ISO 52016-1:2017, clause 7.2.4, Tables 28–34) are not in the repository. **Owning the standards is
 > enough to see and check everything locally** — see [Sources not distributed](#sources-not-distributed).
 
@@ -77,12 +77,21 @@ Table 7-7/7-9 surface coefficients, overhangs and side fins per Figures 7-3 to
 
 | Annex A3 test group | Ranges met | Required (Table A3-14) | Result |
 |---|---:|---:|---|
-| Thermal Fabric Low Mass (cases 600–695) | 20 of 21 | 18 | **pass** |
+| Thermal Fabric Low Mass (cases 600–695) | 21 of 21 | 18 | **pass** |
 | Thermal Fabric High Mass (cases 900–995) | 17 of 19 | 17 | **pass** (no margin) |
 
 Ranges not met (outside the ASHRAE 140 acceptance range; 2020 edition,
-Addendum b): Case 900 annual cooling (2.944 MWh), and the 650−600 and 920−900
-cooling differences. The acceptance-range values are not reproduced here: they
+Addendum b): Case 900 annual cooling (2.711 MWh) and the 985−900 heating
+difference. The window g-value follows the angle of incidence hour by hour
+(Table 7-12, optional engine input `solar_transmittance_angular`); with the
+single annual F_w of ISO 52016-1 Formula E.3 the summer solar gains are too
+high and the High Mass group falls one range short (16/19). Until December 2026
+the harness also kept cooling on at night in Cases 650/950 (against Sections
+7.2.2.1.5 and 7.2.2.2.5); that is corrected. The other Section 7.3 outputs
+(peaks, free-float temperatures, incident solar radiation, sky temperature,
+monthly loads) have no Annex A3 range and are compared, as a diagnostic, with
+the Annex B8 example programs: 132 of 167 fall inside their spread, the
+incident solar radiation on all five surfaces. The acceptance-range values are not reproduced here: they
 are in Tables A3-1 to A3-4 of Annex A3 (ANSI/ASHRAE Standard 140-2023,
 incorporating Addendum b to 140-2020). Documented deviations: the interior solar
 distribution fractions of Table 7-13 are not applied (the engine distributes
@@ -154,6 +163,13 @@ load.
 the library has no economizer control, so the test imposes that fraction and
 verifies the coil and fan model only.
 
+**Annex A3 acceptance ranges.** Of the Section 11 ranges of Annex A3, nine apply to the
+cases above: heating coil load of AE201 (Table A3-9), cooling coil total and sensible
+load of AE205 and AE206 and the economizer differences AE245 − AE205 and AE226 − AE206
+(Tables A3-10 and A3-11). All nine are met, with no widening. The other 45 ranges of
+the Air-side group (Table A3-14: 48 of 54 needed to pass) concern the AE300 and AE400
+cases, not yet possible (below), so the group as a whole cannot be assessed yet.
+
 The coil loads are also compared with the spread of the example programs
 supplied with the standard (QAS, DEEAP, DeST, DOE-2.2, EnergyPlus): all values
 fall inside it widened by 2%. Of the 14 compared values, 9 are inside the
@@ -187,7 +203,9 @@ limits of the standards:
 |---|---|---|
 | ASHRAE 140 acceptance ranges, low-mass heating / sensible cooling | ANSI/ASHRAE Standard 140-2023, Normative Annex A3, Tables A3-1 and A3-2 | `Standards/local_reference_data/ashrae140_2023_annex_a3.json` |
 | ASHRAE 140 acceptance ranges, high-mass heating / sensible cooling | Annex A3, Tables A3-3 and A3-4 | same file |
+| ASHRAE 140 acceptance ranges, air-side coil loads (AE201, AE205, AE206, AE245 − AE205, AE226 − AE206) | Annex A3, Tables A3-9, A3-10 and A3-11 | `Standards/local_reference_data/ashrae140_2023_ae_qas.json`, key `annex_a3_ranges` |
 | ASHRAE 140 group pass criteria | Annex A3, Table A3-14 (counts quoted above) | — |
+| ASHRAE 140 Section 7 example-program results (diagnostic for peaks, free-float temperatures, solar radiation, sky temperature, monthly loads) | Informative Annex B8, accompanying file `Std140_TF_Results.xlsx` | `Standards/local_reference_data/ashrae140_2023_section7_examples.json` (written by `examples/ashrae140_bestest/section7_example_results.py`) |
 | ASHRAE 140 Section 11 reference results (QAS coil loads and outlet humidity) and example-program ranges | ANSI/ASHRAE Standard 140-2023 accompanying files, `Std140_AE_FCSZ_Results.xlsx` | `Standards/local_reference_data/ashrae140_2023_ae_qas.json` |
 | ISO 52016-1 reference results (monthly/annual needs, operative temperatures, peaks, hourly January 4) | EN ISO 52016-1:2017, clause 7.2.4, Tables 28–34 | `Standards/local_reference_data/iso52016_1_2017_tables_28_34.json` |
 | ISO 52016-1 BESTEST climate data | EN ISO 52016-1:2017, clause 7.2.2.12 (accompanying spreadsheet) | `Standards/ISO_52016_1_BESTEST_ClimData_2016.08.24.xls` |
@@ -207,7 +225,10 @@ values; the published reports cite the table of the standard instead.
 ## ISO 52016-1 Engine Options And Fixes **(New)**
 
 Changes to `ISO52016.Temperature_and_Energy_needs_calculation` and the
-multizone engine made during the validation work:
+multizone engine made during the validation work. The options that depart
+from EN ISO 52016-1 / 52010-1 (all off by default) and the engine's known
+simplifications are explained in
+[docs/README_ISO52016_deviations.md](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/docs/README_ISO52016_deviations.md).
 
 - `hvac_control_variable="operative" | "air"`: the ideal heating/cooling
   control acts on the operative temperature (ISO 52016-1 default) or on the
@@ -218,6 +239,14 @@ multizone engine made during the validation work:
   Formula E.3 (`solar_transmittance_correction_factor`, default 0.90) and the
   window's own `frame_area_fraction`; transparent elements have solar
   absorptance 0 at the external node (clause 6.5.7.3).
+- Optional angle-dependent window g-value (December 2026), in place of the
+  constant F_w: `"solar_transmittance_angular": {"incidence_angles_deg": [0,
+  10, ..., 90], "g_values": [...], "g_diffuse": 0.670}`. Every hour the engine
+  applies g(θ)/g(0), interpolated in cos θ, to the ISO 52010-1 beam and
+  circumsolar irradiance of the window and g_diffuse/g(0) to the diffuse and
+  ground-reflected part. It is not an ISO 52016-1 method (Formula E.3 has one
+  F_w); windows without the key are computed exactly as before. Giving it
+  together with `solar_transmittance_correction_factor` raises ValueError.
 - `external_convection_model` (`"doe2"`, `"mowitt"`, `"blast"`,
   `"simplecombined"`) is now applied in the single-zone engine too (it was
   accepted but had no effect); `internal_convection_model="tarp"`,
@@ -294,6 +323,13 @@ values the two formulas give opposite results, so the cooling sign should be
 checked against the national annex or the standard's clarification before
 using cooling results for compliance.
 
+**ISO 52031:2020 (optional).** `{"method": "iso_52031"}` in the emission configuration selects
+the ISO 52031 equivalent internal temperature method (Formulae 1-18, Annex B default values,
+high rooms included) through the same `EmissionSystemCalculator` interface and output
+columns. The need is used as is (Formula 10), without recalculation at the modified set
+point. `cooling_sign_convention`: `"physical"` (default) or `"literal"` (Formula 3 as
+printed). The default stays EN 15316-2:2017.
+
 ## Water-Based Distribution Systems - EN 15316-3 **(New)**
 
 `DistributionSystemCalculator` evaluates water-based distribution systems for
@@ -303,6 +339,13 @@ heat and recovered pump heat in the fluid before the generator calculation.
 
 For the audit trail, open
 [Distribution EN 15316-3 Implementation Audit](https://github.com/EURAC-EEBgroup/pyBuildingEnergy/blob/master/docs/distribution_15316_3_audit.html).
+
+**ISO 52032-1:2022 (optional).** `{"method": "iso_52032_1"}` in the distribution configuration
+applies the ISO 52032-1 rules where they differ from EN 15316-3: DHW sections in operation by
+tapping / circulation, idle loss with the cooling-down of the water (Formulae 8-10), tapping
+hours (`t_tap_W_h`), wet-rotor / dry-running pumps (`pump_type`). Also available: Psi from the
+pipe geometry, the Annex B default network (`default_distribution_config_52032_1`) and the
+clause 7 report (`DistributionSystemCalculator.quality_control_report`).
 
 ## Heating And DHW Storage Systems - EN 15316-5 **(New)**
 

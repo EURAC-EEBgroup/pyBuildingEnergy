@@ -410,7 +410,7 @@ def sanitize_and_validate_BUI(bui: dict,
                     add_issue("ERROR", f"{path}.transmittance_U_elements", f"U<=0 ai idx {bad}", fixed=False)
     
     # -------------------------------------------------------------------
-    # 4) ADJACENCY PAIRING CAPS + FINESTRE + SPLIT ESTERNO
+    # 4) ADJACENCY PAIRING CAPS + WINDOWS + EXTERNAL SPLIT
     # -------------------------------------------------------------------
     def _azimuth_to_dir(az: float) -> str | None:
         if az is None:

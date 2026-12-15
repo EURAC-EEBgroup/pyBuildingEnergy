@@ -99,6 +99,19 @@ their exact source commits have not been verified.
   ``minimum_part_load_ratio``, backup electricity in the rejected heat.
 * Details in CHANGELOG.rst.
 
+2.5.0 (2026-12-15)
+------------------
+* Optional ISO 52031:2020 emission (``"method": "iso_52031"``) and ISO 52032-1:2022
+  distribution (``"method": "iso_52032_1"``); defaults stay EN 15316-2 / EN 15316-3.
+* Optional hourly plant coupling in ISO 52016-1 (``plant=``) and window g-value by angle of
+  incidence (``solar_transmittance_angular``).
+* ``simulate()``: hourly emission / distribution inputs, emitter unmet / backup energy,
+  sub-hourly steps, stricter time-index check.
+* DHW calendar from the ``holidays`` package; ``workalendar`` removed from the dependencies.
+* ASHRAE 140-2023: Section 11 Annex A3 ranges, Section 7.3 outputs, cases 650 / 950 fix.
+* Documentation in English; ``docs/README_ISO52016_deviations.md``.
+* Details in CHANGELOG.rst.
+
 2.4.0 (2026-12-02)
 ------------------
 * Use profiles by period of the year: ``periods`` (months or date ranges) with their own

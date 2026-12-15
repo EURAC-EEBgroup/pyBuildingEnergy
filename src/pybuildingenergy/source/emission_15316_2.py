@@ -51,13 +51,39 @@ class EmissionSystemCalculator:
         from ``cooling``. See the example script for a compact configuration.
     """
 
+    #: EN 15316-2 needs the building need recalculated at the modified set point (M2-2).
+    requires_recalculated_need = True
+
     def __init__(self, input_data: dict[str, Any] | None = None):
         self.input_data: dict[str, Any] = dict(input_data or {})
+        # Optional method (default EN 15316-2:2017, unchanged). "iso_52031" selects the
+        # ISO 52031:2020 equivalent-temperature method (emission_52031); the public
+        # methods below then delegate to it.
+        from .emission_52031 import Emission52031Calculator, is_iso_52031
+
+        method = str(self.input_data.get("method", "en_15316_2") or "en_15316_2")
+        self._iso = None
+        if is_iso_52031(method):
+            self.method = "iso_52031"
+            self._iso = Emission52031Calculator(self.input_data)
+            self.services = self._iso.services
+            self.default_time_step_h = self._iso.default_time_step_h
+            self.requires_recalculated_need = False
+            return
+        if method.strip().lower().replace("-", "_").replace(" ", "_") not in {
+            "en_15316_2", "en15316_2", "en_15316_2_2017"
+        }:
+            raise ValueError(
+                f"emission method {method!r} not supported; use 'en_15316_2' (default) or 'iso_52031'."
+            )
+        self.method = "en_15316_2"
         self._load_options()
 
     def run_timeseries(self, data: pd.DataFrame) -> EmissionSimulationResult:
         """Run the hourly emission calculation."""
 
+        if self._iso is not None:
+            return self._iso.run_timeseries(data)
         prepared = self._prepare_timeseries(data)
         results = prepared.copy()
         results = pd.concat(
@@ -78,17 +104,23 @@ class EmissionSystemCalculator:
     def temperature_increase_K(self, service: str) -> float:
         """Return the equivalent internal-temperature variation for a service."""
 
+        if self._iso is not None:
+            return self._iso.temperature_increase_K(service)
         service_key = self._service_key(service)
         return float(self.services[service_key]["temperature_increase_K"])
 
     def equivalent_heating_setpoint_C(self, setpoint_C: float) -> float:
         """Heating setpoint modified by the EN 15316-2 equivalent temperature."""
 
+        if self._iso is not None:
+            return self._iso.equivalent_heating_setpoint_C(setpoint_C)
         return float(setpoint_C) + self.temperature_increase_K("H")
 
     def equivalent_cooling_setpoint_C(self, setpoint_C: float) -> float:
         """Cooling setpoint modified by the EN 15316-2 equivalent temperature."""
 
+        if self._iso is not None:  # ISO 52031: sign convention of the selected reading of (3)
+            return self._iso.equivalent_cooling_setpoint_C(setpoint_C)
         return float(setpoint_C) + self.temperature_increase_K("C")
 
     def _load_options(self) -> None:

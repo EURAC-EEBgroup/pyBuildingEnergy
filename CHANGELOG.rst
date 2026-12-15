@@ -1,3 +1,60 @@
+2.5.0 (2026-12-15)
+------------------
+
+ISO 52031 / ISO 52032-1 (optional), hourly plant coupling, angular window g-value
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+All new methods are optional; the default calculation (EN 15316-2, EN 15316-3, ISO 52016-1
+with constant F_w and constant system capacities) is unchanged.
+
+- ISO 52031:2020 emission (``emission_52031.py``, ``Emission52031Calculator``), selected
+  with ``{"method": "iso_52031"}`` in the emission configuration: equivalent internal
+  temperature method, Formulae (1)-(18), Annex B Tables B.1-B.17 (high rooms: stratification
+  Formula (8), radiant heaters Formula (9), low-temperature warm air above 6 m). The need is
+  used as is (Formula 10), without recalculation at the modified set point; in multizone
+  only the EN 15316-2 zones are recalculated. ``cooling_sign_convention``: ``"physical"``
+  (default) or ``"literal"`` (Formula (3) as printed). Same output columns as EN 15316-2,
+  including emitter unmet / backup energy.
+- ISO 52032-1:2022 distribution (``distribution_52032_1.py``), selected with
+  ``{"method": "iso_52032_1"}`` in the distribution configuration: DHW sections in
+  operation by tapping / circulation (6.4.3.5), idle loss Formula (8) with the water
+  cooling-down Formula (9) or the simplified Formula (10), tapping hours column
+  (``t_tap_W_h`` / ``dhw_tapping_hours``), wet-rotor / dry-running pumps (Formulae (21)/(22),
+  ``pump_type``), Psi from the pipe geometry (Formulae (3)-(6)), Annex B default network
+  (``default_distribution_config_52032_1``) and the clause 7 report
+  (``DistributionSystemCalculator.quality_control_report``).
+- ``simulate()`` (composer): optional hourly inputs passed to emission and distribution
+  (supply / return water temperatures, part loads, pump modes, emitter fan time ``t_h_rl``,
+  DHW tapping data, named ambient-temperature columns; ``<column>_<zone>`` in multizone);
+  DHW need from an hourly ``Q_W_kWh`` / ``Q_DHW_kWh`` column; sub-hourly steps; heating and
+  cooling emitter unmet / backup energy (``Q_H_em_unmet_kWh``, ``Q_H_em_backup_kWh``,
+  ``Q_C_em_unmet_kWh``, ``Q_C_em_backup_kWh``, added to ``Q_unmet_kWh``); the
+  ``domestic_hot_water`` alias of the ``dhw`` block.
+- ``simulate()`` input check: a time index with non-uniform steps raises ValueError; the
+  clock shifts of a naive local-time index are accepted when they match the daylight-saving
+  transitions of one time zone.
+- ISO 52016-1 hourly plant coupling (library extension): ``plant=`` keyword of the
+  single-zone calculation (``control_mode="standard"``); the heating / cooling power is
+  asked hour by hour to a plant model (``available``, optional ``settle``), outputs
+  ``plant_heating_capacity_W`` / ``plant_cooling_capacity_W``. Not set: unchanged.
+- ISO 52016-1 window g-value by angle of incidence (library extension):
+  ``solar_transmittance_angular`` (``incidence_angles_deg``, ``g_values``, ``g_diffuse``)
+  gives an hourly F_w from the ISO 52010 incidence angle instead of the constant F_w of
+  Formula E.3. Used by the ASHRAE 140 example cases (``WINDOW_FW_MODE = "angular"``,
+  ``"annual"`` for the previous behaviour).
+- DHW calendar (EN 12831-3, ``generate_calendar``): ``holidays`` package instead of
+  ``workalendar``; ISO codes, regions and the local weekly rest days are supported.
+  ``workalendar`` (and its GPL dependency ``lunardate``) is no longer a dependency.
+- ASHRAE 140-2023: Annex A3 ranges for the Section 11 AE cases (9/9); Section 7.3 outputs
+  compared with the example programs (``section7_outputs.py``); cases 650 / 950 night
+  ventilation without cooling setback (fix). Annex A3 counts with the hourly angular g:
+  Low Mass 21/21, High Mass 17/19. Reports regenerated.
+- ``docs/README_ISO52016_deviations.md``: the library extensions that depart from
+  ISO 52016-1, with how to get the plain ISO calculation.
+- Debug prints removed from the ISO 52016 loop (``[t=...]``, ``SANKEY CHECK``).
+- Documentation, messages and comments translated into English
+  (``*_it.md`` files renamed).
+
 2.4.0 (2026-12-02)
 ------------------
 

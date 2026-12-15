@@ -555,33 +555,33 @@ class HourlyProfileGenerator:
 
     def plot_annual_profiles(self,
                              categories=None,
-                             freq="H",                 # "H" per orario, "D" per media giornaliera
+                             freq="H",                 # "H" hourly, "D" daily mean
                              include_weekend_shading=True,
                              title="Annual Profiles (Hourly/ Daily)"):
         """
-        Crea un grafico Plotly interattivo dei profili sull'intero periodo generato.
+        Interactive Plotly chart of the profiles over the whole generated period.
 
-        Parametri
-        ---------
+        Parameters
+        ----------
         categories : list[str] | None
-            Quali categorie plottare. Se None, usa tutte quelle disponibili tra:
+            Categories to plot. If None, all those available among:
             ventilation, heating, cooling, occupancy, lighting, appliances,
-            e 'internal_gains' se presente come colonna.
+            and 'internal_gains' if present as a column.
         freq : {"H","D"}
-            "H" = profilo orario; "D" = media giornaliera (resample).
+            "H" = hourly profile; "D" = daily mean (resample).
         include_weekend_shading : bool
-            Se True, aggiunge bande verticali per weekend/festivi.
+            If True, adds vertical bands for weekends/holidays.
         title : str
-            Titolo del grafico.
+            Chart title.
 
-        Ritorna
+        Returns
         -------
         fig : plotly.graph_objects.Figure
         """
         if self.df is None:
-            raise ValueError("DataFrame non generato. Chiama generate() prima di plottare.")
+            raise ValueError("DataFrame not generated. Call generate() before plotting.")
 
-        # Categorie disponibili in base alle colonne presenti
+        # Categories available from the columns present
         available = []
         for c in ["ventilation", "heating", "cooling", "occupancy", "lighting", "appliances", "internal_gains"]:
             col = f"{c}_profile"
@@ -591,17 +591,17 @@ class HourlyProfileGenerator:
         if categories is None:
             categories = available
         else:
-            # tieni solo quelle davvero presenti
+            # keep only those actually present
             categories = [c for c in categories if c in available]
             if not categories:
-                raise ValueError("Nessuna delle categorie richieste è presente nel DataFrame.")
+                raise ValueError("None of the requested categories is in the DataFrame.")
 
-        # Costruisci dataframe lungo per plotly
+        # Build a long dataframe for plotly
         cols = [f"{c}_profile" for c in categories]
         plot_df = self.df[["datetime", "is_working_day", "is_weekend", "is_holiday"] + cols].copy()
 
         if freq.upper() == "D":
-            # media giornaliera
+            # daily mean
             plot_df = (
                 plot_df
                 .set_index("datetime")
@@ -609,7 +609,7 @@ class HourlyProfileGenerator:
                 .mean(numeric_only=True)
                 .reset_index()
             )
-            # dopo il resample le colonne boolean possono diventare float: rigeneriamo flag semplici (weekend/holiday se media>0.5)
+            # after resampling the boolean columns can become float: rebuild simple flags (weekend/holiday if mean > 0.5)
             for flag in ["is_working_day", "is_weekend", "is_holiday"]:
                 if flag in plot_df.columns:
                     plot_df[flag] = (plot_df[flag] > 0.5).astype(bool)
@@ -629,18 +629,18 @@ class HourlyProfileGenerator:
             labels={"value": "profile value (0..1)", "datetime": "Date/Time", "category": "Category"}
         )
 
-        # Opzionale: bande weekend/festivi
+        # Optional: weekend/holiday bands
         if include_weekend_shading:
-            # Usa il df (già orario o giornaliero) per recuperare giorni weekend/festivi
+            # Use the df (already hourly or daily) to find weekend/holiday days
             base = plot_df[["datetime"]].copy()
-            # ricava giorno data-only
+            # date-only day
             base["date"] = base["datetime"].dt.floor("D")
-            # prendi un solo record per giorno con le etichette
+            # one record per day with the labels
             day_flags = (self.df[["datetime", "is_weekend", "is_holiday"]]
                          .assign(date=lambda d: d["datetime"].dt.floor("D"))
                          .groupby("date")[["is_weekend", "is_holiday"]].max().reset_index())
 
-            # helper per aggiungere bande
+            # helper to add bands
             def _add_bands(mask_col, color_rgba):
                 m = day_flags[mask_col].values
                 dates = day_flags["date"].values
@@ -651,11 +651,11 @@ class HourlyProfileGenerator:
                         fig.add_vrect(x0=start, x1=end,
                                       fillcolor=color_rgba, opacity=0.08, line_width=0)
 
-            # weekend (leggermente grigio), festivi (arancione chiaro)
+            # weekends (light grey), holidays (light orange)
             _add_bands("is_weekend", "rgba(128,128,128,1)")
             _add_bands("is_holiday", "rgba(255,165,0,1)")
 
-        # layout pulito
+        # clean layout
         fig.update_layout(
             hovermode="x unified",
             legend_title_text="Category",

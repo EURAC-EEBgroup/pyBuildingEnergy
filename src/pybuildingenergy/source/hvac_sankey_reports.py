@@ -260,10 +260,10 @@ def _build_cooling_sankey_report(
         _positive_link("Cooling storage - EN 16798-15", "Cooling generation - EN 16798-13", q_c_generation_req)
         _positive_link("Cooling storage - EN 16798-15", "Cooling storage heat gains", q_c_storage_losses)
         _positive_link("Cooling storage - EN 16798-15", "Cooling storage auxiliaries", q_c_storage_aux)
-    _positive_link("Cooling generation - EN 16798-13", "Mechanical cooling delivered (kWh termici)", q_c_gen_mech)
-    _positive_link("Cooling generation - EN 16798-13", "Free cooling delivered (kWh termici)", q_c_gen_free)
-    _positive_link("Cooling generation - EN 16798-13", "Backup cooling delivered (kWh termici)", q_c_gen_backup)
-    _positive_link("Cooling generation - EN 16798-13", "Unmet cooling need (kWh termici)", q_c_gen_unmet)
+    _positive_link("Cooling generation - EN 16798-13", "Mechanical cooling delivered (kWh thermal)", q_c_gen_mech)
+    _positive_link("Cooling generation - EN 16798-13", "Free cooling delivered (kWh thermal)", q_c_gen_free)
+    _positive_link("Cooling generation - EN 16798-13", "Backup cooling delivered (kWh thermal)", q_c_gen_backup)
+    _positive_link("Cooling generation - EN 16798-13", "Unmet cooling need (kWh thermal)", q_c_gen_unmet)
     _positive_link("Final cooling energy (kWh elettrici)", "Cooling generation - EN 16798-13", e_c_total)
     if not links:
         return None

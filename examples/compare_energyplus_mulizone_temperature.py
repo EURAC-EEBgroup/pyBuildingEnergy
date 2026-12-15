@@ -24,45 +24,45 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Confronta temperature interne (aria e operative, se disponibili) "
-            "tra EnergyPlus e risultati multizone."
+            "Compare indoor temperatures (air and operative, if available) "
+            "between EnergyPlus and the multizone results."
         )
     )
     parser.add_argument(
         "--energyplus-csv",
         default=str(SCRIPT_DIR / "two_zone_ideal_24_2_fixedout.csv"),
-        help="Percorso CSV EnergyPlus.",
+        help="Path of the EnergyPlus CSV.",
     )
     parser.add_argument(
         "--multizone-csv",
         default="",
         help=(
-            "Percorso CSV multizone V1 (temperature + consumi). "
-            "Se omesso: examples/multizone_v1_hourly.csv "
-            "oppure result_test/multizone_v1_hourly.csv."
+            "Path of the multizone V1 CSV (temperatures + consumption). "
+            "If omitted: examples/multizone_v1_hourly.csv "
+            "or result_test/multizone_v1_hourly.csv."
         ),
     )
     parser.add_argument(
         "--multizone-hybrid-csv",
         default="",
         help=(
-            "Percorso CSV multizone V2 hybrid. "
-            "Se omesso: examples/multizone_v2_hybrid_hourly.csv "
-            "oppure result_test/multizone_v2_hybrid_hourly.csv, se presenti."
+            "Path of the multizone V2 hybrid CSV. "
+            "If omitted: examples/multizone_v2_hybrid_hourly.csv "
+            "or result_test/multizone_v2_hybrid_hourly.csv, if present."
         ),
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base usato per interpretare la colonna Date/Time di EnergyPlus.",
+        help="Base year used to interpret the EnergyPlus Date/Time column.",
     )
     parser.add_argument(
         "--no-ep-shift",
         action="store_true",
         help=(
-            "Disabilita lo shift di -1h su Date/Time EnergyPlus "
-            "(utile se i timestamp sono gia' in inizio intervallo)."
+            "Disable the -1 h shift of the EnergyPlus Date/Time "
+            "(useful if the timestamps already mark the start of the interval)."
         ),
     )
     parser.add_argument(
@@ -71,24 +71,24 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="MZ=EP",
         help=(
-            "Mappa zone esplicita. Esempio: --zone-map Z1=ZONEA_LIVING Z2=ZONEB_BEDROOM. "
-            "Se omesso, mappatura automatica per ordinamento."
+            "Explicit zone map. Example: --zone-map Z1=ZONEA_LIVING Z2=ZONEB_BEDROOM. "
+            "If omitted, automatic mapping by sort order."
         ),
     )
     parser.add_argument(
         "--multizone-time-column",
         default="",
-        help="Nome colonna tempo nel CSV multizone (default: autodetect).",
+        help="Name of the time column in the multizone CSV (default: autodetect).",
     )
     parser.add_argument(
         "--multizone-hybrid-time-column",
         default="",
-        help="Nome colonna tempo nel CSV multizone V2 hybrid (default: autodetect).",
+        help="Name of the time column in the multizone V2 hybrid CSV (default: autodetect).",
     )
     parser.add_argument(
         "--out-dir",
         default=str(SCRIPT_DIR),
-        help="Cartella output.",
+        help="Output folder.",
     )
     parser.add_argument(
         "--out-prefix",
@@ -157,7 +157,7 @@ def parse_energyplus_datetime(
     if parts.isna().any().any():
         bad = raw[parts.isna().any(axis=1)].head(5).tolist()
         raise ValueError(
-            "Formato Date/Time EnergyPlus non riconosciuto. Esempi non parseabili: "
+            "EnergyPlus Date/Time format not recognised. Unparseable examples: "
             f"{bad}"
         )
 
@@ -178,7 +178,7 @@ def parse_energyplus_datetime(
     )
     ts = ts + pd.to_timedelta(day_roll, unit="D")
     if shift_interval_end:
-        # E+ tipicamente salva il valore a fine ora; qui lo riportiamo a inizio intervallo.
+        # E+ usually stores the value at the end of the hour; here it is moved to the start of the interval.
         ts = ts - pd.Timedelta(hours=1)
     return pd.DatetimeIndex(ts)
 
@@ -281,7 +281,7 @@ def detect_multizone_time_column(df: pd.DataFrame, preferred: str) -> str:
     if best_col is not None and best_ratio >= 0.8:
         return best_col
 
-    raise KeyError("Impossibile rilevare automaticamente la colonna tempo multizone.")
+    raise KeyError("Cannot detect the multizone time column automatically.")
 
 
 def parse_zone_map(
@@ -304,8 +304,8 @@ def parse_zone_map(
 
     if len(mz_zones) != len(ep_zones):
         raise ValueError(
-            "Numero zone diverso tra multizone ed EnergyPlus; "
-            "usa --zone-map per mappatura esplicita."
+            "Different number of zones in multizone and EnergyPlus; "
+            "use --zone-map for an explicit mapping."
         )
     return dict(zip(sorted(mz_zones), sorted(ep_zones)))
 
@@ -980,7 +980,7 @@ def save_html_plot(hourly: pd.DataFrame, out_path: Path) -> bool:
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
     except Exception:
-        print("[warn] plotly non disponibile, salto output HTML.")
+        print("[warn] plotly not available, skipping the HTML output.")
         return False
 
     groups = list(
@@ -1048,12 +1048,12 @@ def save_html_plot(hourly: pd.DataFrame, out_path: Path) -> bool:
         row += 1
 
     fig.update_layout(
-        title="Confronto temperature interne: EnergyPlus vs Multizone",
+        title="Indoor temperature comparison: EnergyPlus vs Multizone",
         template="plotly_white",
         hovermode="x unified",
         height=max(420, 260 * len(groups)),
     )
-    fig.update_yaxes(title_text="Temperatura [C]")
+    fig.update_yaxes(title_text="Temperature [C]")
     fig.update_xaxes(title_text="Time")
     fig.write_html(out_path, include_plotlyjs="cdn")
     return True
@@ -1131,7 +1131,7 @@ def save_consumption_html(
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
     except Exception:
-        print("[warn] plotly non disponibile, salto output HTML consumi.")
+        print("[warn] plotly not available, skipping the consumption HTML output.")
         return False
 
     if sources is None:
@@ -1300,7 +1300,7 @@ def save_consumption_html(
 
     fig.update_layout(
         title=(
-            "Confronto consumi ideali (orari, mensili, annuali) "
+            "Ideal consumption comparison (hourly, monthly, annual) "
             "(EnergyPlus vs ISO multizone)"
             + (f"<br><sup>{subtitle}</sup>" if subtitle else "")
         ),
@@ -1311,12 +1311,12 @@ def save_consumption_html(
     )
     fig.update_yaxes(title_text="Potenza [W]", row=1, col=1)
     fig.update_yaxes(title_text="Potenza [W]", row=2, col=1)
-    fig.update_yaxes(title_text="Energia [kWh]", row=3, col=1)
-    fig.update_yaxes(title_text="Energia [kWh]", row=4, col=1)
-    fig.update_yaxes(title_text="Energia [kWh]", row=5, col=1)
+    fig.update_yaxes(title_text="Energy [kWh]", row=3, col=1)
+    fig.update_yaxes(title_text="Energy [kWh]", row=4, col=1)
+    fig.update_yaxes(title_text="Energy [kWh]", row=5, col=1)
     if has_driver_summary:
-        fig.update_yaxes(title_text="Energia [kWh]", row=6, col=1)
-        fig.update_yaxes(title_text="Energia [kWh]", row=7, col=1)
+        fig.update_yaxes(title_text="Energy [kWh]", row=6, col=1)
+        fig.update_yaxes(title_text="Energy [kWh]", row=7, col=1)
     fig.update_xaxes(title_text="Time", row=1, col=1)
     fig.update_xaxes(title_text="Time", row=2, col=1)
     fig.update_xaxes(title_text="Month", tickformat="%b", row=3, col=1)
@@ -1354,15 +1354,15 @@ def save_consumption_html(
             )
         sections.append(
             "<h2>Dominant Annual Vectors</h2>"
-            "<p>Classifica dei vettori energetici disponibili nei CSV. "
-            "Per ISO 52016 il ranking e' limitato alle grandezze esportate dal solver "
-            "(ad esempio apporti interni, terreno e ventilazione sensibile ricostruita).</p>"
+            "<p>Ranking of the energy flows available in the CSVs. "
+            "For ISO 52016 the ranking is limited to the quantities exported by the solver "
+            "(for example internal gains, ground and reconstructed sensible ventilation).</p>"
         )
         sections.append(display_df.to_html(index=False, border=0))
 
     html = (
         "<!doctype html><html><head><meta charset='utf-8'>"
-        "<title>EnergyPlus vs ISO Multizone - Consumi ideali</title>"
+        "<title>EnergyPlus vs ISO Multizone - Ideal consumption</title>"
         "<style>"
         "body{font-family:Arial,sans-serif;margin:20px;}"
         "h2{margin-top:28px;}"
@@ -1385,7 +1385,7 @@ def save_monthly_annual_evaluation_html(
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
     except Exception:
-        print("[warn] plotly non disponibile, salto output HTML valutazione mensile/annuale.")
+        print("[warn] plotly not available, skipping the monthly/annual assessment HTML output.")
         return False
 
     if monthly_eval.empty or annual_eval.empty:
@@ -1477,7 +1477,7 @@ def save_monthly_annual_evaluation_html(
     )
 
     fig.update_layout(
-        title="Valutazione mensile e annuale: confronto EnergyPlus vs Multizone",
+        title="Monthly and annual assessment: EnergyPlus vs Multizone",
         template="plotly_white",
         hovermode="x unified",
         barmode="group",
@@ -1544,7 +1544,7 @@ def main() -> None:
     ep_outdoor_col = detect_energyplus_outdoor_temperature_column(df_ep_raw.columns)
     if not ep_air:
         raise ValueError(
-            "Nel CSV EnergyPlus non trovo colonne 'Zone Mean Air Temperature'."
+            "No 'Zone Mean Air Temperature' columns found in the EnergyPlus CSV."
         )
 
     df_ep_raw["timestamp"] = parse_energyplus_datetime(
@@ -1556,10 +1556,10 @@ def main() -> None:
         mz_path, args.multizone_time_column, args.year
     )
     if not mz_air and not mz_op:
-        raise ValueError("Nel CSV multizone V1 non trovo colonne temperatura.")
+        raise ValueError("No temperature columns found in the multizone V1 CSV.")
     mz_zones_available = sorted(set(mz_air) | set(mz_op))
     if not mz_zones_available:
-        raise ValueError("Nel CSV multizone V1 non trovo zone utili per il confronto.")
+        raise ValueError("No usable zones for the comparison in the multizone V1 CSV.")
 
     df_mz_hybrid = None
     mz_hybrid_air: Dict[str, str] = {}
@@ -1577,7 +1577,7 @@ def main() -> None:
     if df_mz_hybrid is not None:
         common_index = common_index.intersection(df_mz_hybrid.index)
     if len(common_index) == 0:
-        raise ValueError("Nessun timestamp comune tra CSV EnergyPlus e multizone.")
+        raise ValueError("No common timestamps between the EnergyPlus CSV and the multizone CSV.")
 
     df_mz = df_mz.loc[common_index]
     df_ep = df_ep.loc[common_index]
@@ -1599,7 +1599,7 @@ def main() -> None:
     )
     if hourly_v1.empty:
         raise ValueError(
-            "Nessuna coppia di colonne temperatura in comune tra EnergyPlus e CSV multizone V1."
+            "No pair of temperature columns shared by EnergyPlus and the multizone V1 CSV."
         )
     hourly_frames.append(hourly_v1)
     if df_mz_hybrid is not None and (mz_hybrid_air or mz_hybrid_op):
@@ -1686,7 +1686,7 @@ def main() -> None:
     print(f"Multizone V2 CSV : {mz_hybrid_path if mz_hybrid_path is not None else 'not found / not provided'}")
     print(f"Timestamp comuni: {len(common_index)}")
     print(
-        "Timestamp comuni consumi (EP / multizone disponibili): "
+        "Common consumption timestamps (EP / multizone available): "
         f"{len(common_index_cons)}"
     )
     print("Zone mapping:")

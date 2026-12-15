@@ -316,12 +316,12 @@ def _build_hourly_report(hourly_sim, hvac_df, dhw_hourly, dhw_distribution_resul
             <body>
               <div class='wrap'>
                 <h1>HVAC charts</h1>
-                <p class='sub'>Grafici offline in ECharts con zoom da toolbox, tooltip dettagliato e serie orarie per ACS, accumulo e riscaldamento.</p>
-                <div class='card'><div id='chart_hourly_split' class='chart'></div><div class='hint'>Barre impilate: quota oraria DHW/heating. Linee: consumo elettrico heating e DHW.</div></div>
+                <p class='sub'>Offline ECharts charts with toolbox zoom, detailed tooltips and hourly series for DHW, storage and heating.</p>
+                <div class='card'><div id='chart_hourly_split' class='chart'></div><div class='hint'>Stacked bars: hourly DHW/heating share. Lines: heating and DHW electricity use.</div></div>
                 <div class='card'><div id='chart_dhw' class='chart'></div><div class='hint'>DHW demand, reheat volume and storage volume.</div></div>
-                <div class='card'><div id='chart_temp' class='chart'></div><div class='hint'>Temperature dell'accumulo ACS e setpoint.</div></div>
-                <div class='card'><div id='chart_recharge' class='chart'></div><div class='hint'>Tempo di ricarica e segnale di modalita DHW.</div></div>
-                <div class='card'><div id='chart_generator_zone' class='chart'></div><div class='hint'>Consumo elettrico heating e DHW della pompa di calore con priorita ACS sotto 45 C.</div></div>
+                <div class='card'><div id='chart_temp' class='chart'></div><div class='hint'>DHW storage temperatures and set-point.</div></div>
+                <div class='card'><div id='chart_recharge' class='chart'></div><div class='hint'>Recharge time and DHW mode signal.</div></div>
+                <div class='card'><div id='chart_generator_zone' class='chart'></div><div class='hint'>Heat pump heating and DHW electricity use, with DHW priority below 45 C.</div></div>
               </div>
               <script>
                 const data = __CHART_JSON__;

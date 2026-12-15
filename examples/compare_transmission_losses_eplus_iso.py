@@ -35,35 +35,35 @@ from pybuildingenergy.source.utils import ISO52016  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Confronta le perdite per trasmissione (muri, tetto, terreno, finestre) "
-            "tra output EnergyPlus e modello ISO multizone."
+            "Compare the transmission losses (walls, roof, ground, windows) "
+            "between the EnergyPlus output and the ISO multizone model."
         )
     )
     parser.add_argument(
         "--energyplus-csv",
         default=str(SCRIPT_DIR / "two_zone_ideal_24_2_fixedout.csv"),
-        help="Percorso CSV output EnergyPlus.",
+        help="Path of the EnergyPlus output CSV.",
     )
     parser.add_argument(
         "--iso-csv",
         default=str(PROJECT_ROOT / "result_test" / "multizone_v1_hourly.csv"),
-        help="Percorso CSV hourly ISO multizone.",
+        help="Path of the hourly ISO multizone CSV.",
     )
     parser.add_argument(
         "--epw-path",
         default=str(SCRIPT_DIR / "2020_Milan.epw"),
-        help="Percorso EPW usato per il run.",
+        help="Path of the EPW used for the run.",
     )
     parser.add_argument(
         "--multizone-example-py",
         default=str(SCRIPT_DIR / "multizone_free_floating_example.py"),
-        help="Script Python che contiene il building_object multizone.",
+        help="Python script containing the multizone building_object.",
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base per parsing Date/Time EnergyPlus.",
+        help="Base year for parsing the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--out-dir",
@@ -165,7 +165,7 @@ def detect_multizone_time_column(columns: Iterable[str]) -> str:
         cl = c.lower()
         if "time" in cl or "date" in cl:
             return c
-    raise KeyError("Impossibile rilevare la colonna tempo nel CSV ISO.")
+    raise KeyError("Cannot detect the time column in the ISO CSV.")
 
 
 def load_building_object(example_py: Path) -> dict:
@@ -255,7 +255,7 @@ def build_eplus_transmission_losses(df_ep: pd.DataFrame, dt_s: float) -> pd.Data
         if "Surface Inside Face Conduction Heat Transfer Energy [J](Hourly)" in c
     ]
     if not cols:
-        raise ValueError("Nel CSV EnergyPlus non trovo colonne 'Surface Inside Face Conduction Heat Transfer Energy'.")
+        raise ValueError("No 'Surface Inside Face Conduction Heat Transfer Energy' columns found in the EnergyPlus CSV.")
 
     out = pd.DataFrame(index=df_ep.index)
     out["eplus_wall_W"] = 0.0
@@ -373,10 +373,10 @@ def write_html_report(
         shared_xaxes=True,
         vertical_spacing=0.06,
         subplot_titles=(
-            "Muri - Perdite per trasmissione [W]",
-            "Tetto - Perdite per trasmissione [W]",
-            "Terreno - Perdite per trasmissione [W]",
-            "Finestre - Perdite per trasmissione [W]",
+            "Walls - Transmission losses [W]",
+            "Roof - Transmission losses [W]",
+            "Ground - Transmission losses [W]",
+            "Windows - Transmission losses [W]",
         ),
     )
 
@@ -415,7 +415,7 @@ def write_html_report(
         template="plotly_white",
         hovermode="x unified",
         height=1220,
-        title="Confronto orario perdite per trasmissione: EnergyPlus vs ISO",
+        title="Hourly transmission loss comparison: EnergyPlus vs ISO",
     )
     fig_h.update_yaxes(title_text="W")
 
@@ -438,22 +438,22 @@ def write_html_report(
     fig_m.update_layout(
         template="plotly_white",
         barmode="group",
-        title="Energia mensile perdite per trasmissione [kWh]",
-        xaxis_title="Mese",
+        title="Monthly transmission loss energy [kWh]",
+        xaxis_title="Month",
         yaxis_title="kWh",
         height=560,
     )
 
     sections: List[str] = []
-    sections.append("<h1>Confronto Perdite per Trasmissione (EnergyPlus vs ISO)</h1>")
+    sections.append("<h1>Transmission Loss Comparison (EnergyPlus vs ISO)</h1>")
     sections.append(
         "<p><i>ISO uses directly exported inside-face opaque fluxes when available; otherwise it falls back to a U*A*DeltaT reconstruction.</i></p>"
     )
     sections.append(fig_h.to_html(include_plotlyjs="cdn", full_html=False))
     sections.append(fig_m.to_html(include_plotlyjs=False, full_html=False))
-    sections.append("<h2>Riepilogo Annuale [kWh]</h2>")
+    sections.append("<h2>Annual Summary [kWh]</h2>")
     sections.append(annual.to_html(index=False, border=0))
-    sections.append("<h2>Riepilogo Mensile [kWh]</h2>")
+    sections.append("<h2>Monthly Summary [kWh]</h2>")
     sections.append(monthly.reset_index().rename(columns={"index": "month"}).to_html(index=False, border=0))
 
     html = (
@@ -490,7 +490,7 @@ def main() -> None:
 
     df_ep = pd.read_csv(ep_csv)
     if "Date/Time" not in df_ep.columns:
-        raise KeyError("Nel CSV EnergyPlus manca la colonna 'Date/Time'.")
+        raise KeyError("The EnergyPlus CSV has no 'Date/Time' column.")
     df_ep.index = parse_energyplus_datetime(df_ep["Date/Time"], year=args.year)
     df_ep = df_ep.loc[~df_ep.index.duplicated(keep="first")].sort_index()
     dt_ep_s = infer_timestep_seconds(df_ep.index, default=3600.0)
@@ -504,7 +504,7 @@ def main() -> None:
 
     common_idx = df_ep.index.intersection(df_iso.index)
     if len(common_idx) == 0:
-        raise ValueError("Nessun timestamp comune tra EnergyPlus e ISO.")
+        raise ValueError("No common timestamps between EnergyPlus and ISO.")
 
     df_ep = df_ep.reindex(common_idx)
     df_iso = df_iso.reindex(common_idx)

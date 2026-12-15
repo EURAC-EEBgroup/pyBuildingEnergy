@@ -7,10 +7,10 @@
 # """
 
 # # Acutal limitation
-# Vedere test area edificio e area del solaio controterra differenti 
+# See the test with different building area and ground-floor area 
 # # Italy:
-# - tasso di ventilazione fissato a 0.3  h-1
-# - considerato solo edifici tipo zona climatica media (E)
+# - ventilation rate fixed at 0.3 h-1
+# - only buildings of the average climate zone (E) considered
 
 # """
 
@@ -84,7 +84,7 @@
 # ]
 # bui_types = ["single_family_house"] * len(periods)
 # area = [139, 115, 116, 162, 156, 199, 172, 174]
-# window_area = [17.4, 14.4, 14.5, 20.3, 19.5, 24.9, 21.5, 21.8]  # 1/8 della superificie
+# window_area = [17.4, 14.4, 14.5, 20.3, 19.5, 24.9, 21.5, 21.8]  # 1/8 of the floor area
 # volume = [533, 448, 455, 583, 679, 725, 605, 607]
 # coldest_month = [1] * len(periods)
 # S_V = [0.77, 0.82, 0.81, 0.75, 0.73, 0.72, 0.73, 0.72]

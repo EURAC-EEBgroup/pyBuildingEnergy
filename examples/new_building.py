@@ -1353,7 +1353,7 @@ else:
             folder_directory=file_dir,
             name_file="main_report",
         )
-    print("[info] Column legend: examples/hvac_stage_results_legend_it.md")
+    print("[info] Column legend: examples/hvac_stage_results_legend.md")
 
     # ============================================================
     #           COOLING CHAIN: EN 16798-9 / EN 16798-15 / EN 16798-13

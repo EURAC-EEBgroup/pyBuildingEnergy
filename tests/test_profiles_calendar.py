@@ -280,3 +280,26 @@ def test_zone_period_reaches_the_multizone_simulation():
     off_in_dec = dict(on, periods=[{"months": [12], "weekday": [0.0] * 24, "weekend": [0.0] * 24}])
     # the patched weather covers the first days of December
     assert run(off_in_dec).sum() < run(on).sum()
+
+
+def test_generate_calendar_uses_the_holidays_package():
+    """DHW calendar (EN 12831-3): public holidays of the holidays package, weekly rest days."""
+    import pybuildingenergy as pybui
+
+    cal = pybui.generate_calendar("Italy", 2025)
+    assert len(cal) == 365
+    assert set(cal["values"]) == {"Working", "Non-Working", "Holiday"}
+    status = dict(zip(cal["days"].dt.strftime("%Y-%m-%d"), cal["values"]))
+    assert status["2025-04-25"] == "Holiday"        # Liberazione (Friday)
+    assert status["2025-04-20"] == "Holiday"        # Easter Sunday is a public holiday
+    assert status["2025-01-11"] == "Non-Working"    # Saturday
+    assert status["2025-01-13"] == "Working"
+    # ISO code and English name give the same calendar; regions are supported
+    assert pybui.generate_calendar("IT", 2025)["values"].equals(cal["values"])
+    bz = pybui.generate_calendar("Italy", 2025, region="BZ")
+    assert dict(zip(bz["days"].dt.strftime("%Y-%m-%d"), bz["values"]))["2025-06-09"] == "Holiday"  # Whit Monday
+    # countries with another weekly rest (Israel: Friday-Saturday)
+    il = pybui.generate_calendar("Israel", 2025)
+    assert dict(zip(il["days"].dt.strftime("%Y-%m-%d"), il["values"]))["2025-01-03"] == "Non-Working"
+    with pytest.raises(ValueError, match="Cannot resolve calendar"):
+        pybui.generate_calendar("Atlantis", 2025)

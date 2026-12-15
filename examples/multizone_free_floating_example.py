@@ -2210,7 +2210,7 @@ if __name__ == "__main__":
         if not annual_v1_v2_summary.empty:
             print(f"Saved V1 vs V2 summary: {summary_v1_v2_path}")
 
-    # ---- Sankey per zona termica (Version 1 multizone) ----
+    # ---- Sankey per thermal zone (Version 1 multizone) ----
     if args.skip_sankey:
         _log_progress(run_start_t, "Skipping Sankey post-processing (--skip-sankey).")
     else:

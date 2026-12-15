@@ -6,13 +6,15 @@ Section 7 of ANSI/ASHRAE Standard 140-2023 with the ISO 52016-1 engine of
 
 > [!IMPORTANT]
 > **Result (Annex A3, Table A3-14): both Thermal Fabric test groups pass.**
-> **Low Mass 20/21 ranges met (18 required) — High Mass 17/19 (17 required).**
+> **Low Mass 21/21 ranges met (18 required) — High Mass 17/19 (17 required).**
 > HTML report for every case: [`reports/index.html`](reports/index.html). The acceptance-range values are not reproduced: see [Sources not distributed](#sources-not-distributed).
 
 Reference document: `Standards/ASHRAE-D-86892.pdf` (ANSI/ASHRAE Standard
 140-2023) and its accompanying files (`Std140_TF_Files`). Only the normative
-ranges of Annex A3 are used as acceptance criteria; the example-program
-results of Annex B8 are not criteria and are not used.
+ranges of Annex A3 are used as acceptance criteria. The example-program
+results of Annex B8 are not criteria: they are used only as a diagnostic for
+the Section 7.3 outputs that Annex A3 does not grade (see
+[Section 7.3 outputs without acceptance range](#section-73-outputs-without-acceptance-range)).
 
 ## How to run
 
@@ -26,10 +28,13 @@ PYTHONPATH=src python examples/ashrae140_bestest/generate_reports.py
 # in-depth cases of Section 7.2.3 (25 diagnostic cases) and their report
 PYTHONPATH=src python examples/ashrae140_bestest/run_in_depth.py
 PYTHONPATH=src python examples/ashrae140_bestest/generate_in_depth_report.py
+# Section 7.3 outputs against the Annex B8 example programs (local file, see below)
+python examples/ashrae140_bestest/section7_example_results.py
+PYTHONPATH=src python examples/ashrae140_bestest/section7_outputs.py
 # tests
 python -m pytest -q tests/test_ashrae140_in_depth.py tests/test_ashrae140_2023_inputs.py tests/test_ashrae140_bestest.py \
     tests/test_ashrae140_low_mass.py tests/test_ashrae140_case600_raised_floor.py \
-    tests/test_iso52016_side_fins.py
+    tests/test_iso52016_side_fins.py tests/test_ashrae140_section7_outputs.py
 ```
 
 ## Files
@@ -41,6 +46,10 @@ python -m pytest -q tests/test_ashrae140_in_depth.py tests/test_ashrae140_2023_i
 - `run_comparison.py`: simulation, check against Tables A3-1 to A3-4 and
   Table A3-14 count; `run_free_float_case` for the six free-float cases;
 - `generate_reports.py`: one HTML report per case in `reports/`;
+- `section7_example_results.py`: extracts the Annex B8 example-program results
+  (`Std140_TF_Results.xlsx`) into a local, not distributed file;
+  `section7_outputs.py`: peak loads, free-float temperatures, incident solar
+  radiation, sky temperature and monthly loads compared with their spread;
 - `in_depth_cases.py`, `run_in_depth.py`, `generate_in_depth_report.py`: the 25 in-depth
   cases of Section 7.2.3 (see below), their runner and `reports/in_depth.html`;
 - `../geometry_3d.py`: 3D view of the test cell used by the reports (shared with the ISO 52016-1 harness);
@@ -66,8 +75,9 @@ ranges met reaches the minimum of Table A3-14:
 | Thermal Fabric Low Mass | A3-1, A3-2 | 21 | 18 |
 | Thermal Fabric High Mass | A3-3, A3-4 | 19 | 17 |
 
-Peak loads have no Annex A3 range and are reported as diagnostics only.
-Free-float cases have no Annex A3 range.
+Peak loads, free-float temperatures, solar radiation, sky temperature and
+monthly loads have no Annex A3 range: they are compared with the spread of the
+example programs as a diagnostic only.
 
 ## Sources not distributed
 
@@ -82,6 +92,7 @@ limits of the standard. They are printed in:
 | Annual heating load ranges, high mass (900–995) | Annex A3, **Table A3-3** |
 | Annual sensible cooling load ranges, high mass | Annex A3, **Table A3-4** |
 | Minimum number of ranges to pass each group | Annex A3, **Table A3-14** |
+| Example-program results of Section 7 (diagnostic only) | Informative Annex B8, accompanying file `Std140_TF_Results.xlsx` |
 
 Annex A3 was introduced by Addendum b to Standard 140-2020 and is
 incorporated in Standard 140-2023 (Annex C).
@@ -97,36 +108,49 @@ The range values are never printed in the reports or in the output.
 
 ## Results
 
-`ashrae_convective` coefficients, thermostat on zone air temperature.
+`ashrae_convective` coefficients, thermostat on zone air temperature, hourly
+angular window g-value.
 
 | Case | Heating [MWh] | Cooling [MWh] | | Case | Heating [MWh] | Cooling [MWh] |
 |---|---:|---:|---|---|---:|---:|
-| 600 | 4.417 | 6.251 | | 900 | 1.779 | 2.944 |
-| 610 | 4.475 | 4.400 | | 910 | 2.032 | 1.543 |
-| 620 | 4.571 | 4.395 | | 920 | 3.290 | 2.965 |
-| 630 | 4.805 | 3.291 | | 930 | 3.878 | 2.246 |
-| 640 | 2.696 | 6.015 | | 940 | 1.234 | 2.887 |
-| 650 | — | 5.349 | | 950 | — | 1.014 |
-| 660 | 3.881 | 3.380 | | 960 (back zone) | 2.824 | 1.140 |
-| 670 | 5.935 | 6.537 | | 980 | 0.448 | 4.106 |
-| 680 | 2.277 | 6.725 | | 985 | 2.561 | 6.851 |
-| 685 | 4.866 | 9.147 | | 995 | 1.067 | 7.537 |
-| 695 | 2.742 | 9.211 | | | | |
+| 600 | 4.417 | 6.202 | | 900 | 1.652 | 2.711 |
+| 610 | 4.474 | 4.579 | | 910 | 1.904 | 1.530 |
+| 620 | 4.565 | 4.409 | | 920 | 3.323 | 3.013 |
+| 630 | 4.792 | 3.394 | | 930 | 3.861 | 2.337 |
+| 640 | 2.701 | 5.970 | | 940 | 1.128 | 2.638 |
+| 650 | — | 5.202 | | 950 | — | 0.741 |
+| 660 | 3.877 | 3.340 | | 960 (back zone) | 2.697 | 1.012 |
+| 670 | 5.935 | 6.503 | | 980 | 0.415 | 3.966 |
+| 680 | 2.272 | 6.667 | | 985 | 2.467 | 6.699 |
+| 685 | 4.866 | 9.089 | | 995 | 1.010 | 7.416 |
+| 695 | 2.739 | 9.145 | | | | |
 
 | Group (Table A3-14) | Ranges met | Required | Result |
 |---|---:|---:|---|
-| Thermal Fabric Low Mass | 20 of 21 | 18 of 21 | **pass** |
+| Thermal Fabric Low Mass | 21 of 21 | 18 of 21 | **pass** |
 | Thermal Fabric High Mass | 17 of 19 | 17 of 19 | **pass** (no margin) |
 
 Ranges not met:
 
-- 650 − 600 cooling: −0.902 — FAIL (outside the ASHRAE 140 acceptance range, Case 650 − Case 600; 2020 edition, Addendum b — Annex A3, Table A3-2)
-- 900 cooling: +2.944 — FAIL (outside the ASHRAE 140 acceptance range, Case 900; 2020 edition, Addendum b — Annex A3, Table A3-4)
-- 920 − 900 cooling: +0.022 — FAIL (outside the ASHRAE 140 acceptance range, Case 920 − Case 900; 2020 edition, Addendum b — Annex A3, Table A3-4)
+- 900 cooling: +2.711 — FAIL (outside the ASHRAE 140 acceptance range, Case 900; 2020 edition, Addendum b — Annex A3, Table A3-4)
+- 985 − 900 heating: +0.815 — FAIL (outside the ASHRAE 140 acceptance range, Case 985 − Case 900; 2020 edition, Addendum b — Annex A3, Table A3-3)
 
-Three ranges are met but very close to the edge of the range: 960 − 900
-cooling (−1.804), 985 − 900 heating (+0.782) and 920 − 900 heating (+1.510).
 The high-mass group has no margin: one more range out would make it fail.
+
+How the counts changed in December 2026:
+
+| Harness | Low Mass | High Mass |
+|---|---:|---:|
+| Before: cooling on at night in 650/950, annual F_w | 20/21 | 17/19 |
+| Cooling 07:00–18:00 only in 650/950 (Sections 7.2.2.1.5, 7.2.2.2.5), annual F_w | 21/21 | 16/19 |
+| Same, hourly angular g-value (current) | 21/21 | 17/19 |
+
+Cases 650 and 950 kept cooling on around the clock (the off-schedule hours
+used a 27 °C setback instead of "off"). With that corrected, the annual F_w
+left the High Mass group one range short (950 − 900, 920 − 900 and 900
+cooling out); the hourly g-value lowers the Case 900 cooling from 2.944 to
+2.711 MWh and brings 950 − 900 and 920 − 900 back in range, while 985 − 900
+heating moves just out.
 
 The reports give the result of every range with the same wording. The range
 values are not reproduced in this documentation: they are in Tables A3-1 to
@@ -137,22 +161,22 @@ Free-float cases (zone air temperature, diagnostics):
 
 | Case | Mean [°C] | Minimum [°C] | Maximum [°C] |
 |---|---:|---:|---:|
-| 600FF | 25.67 | −12.94 | 67.56 |
-| 650FF | 20.01 | −17.64 | 66.50 |
-| 680FF | 32.28 | −8.63 | 77.16 |
-| 900FF | 25.73 | 1.25 | 45.93 |
-| 950FF | 14.94 | −13.28 | 37.60 |
-| 980FF | 32.29 | 9.97 | 52.46 |
+| 600FF | 25.59 | −12.88 | 70.40 |
+| 650FF | 19.97 | −17.57 | 69.30 |
+| 680FF | 32.16 | −8.47 | 84.49 |
+| 900FF | 25.65 | 1.87 | 44.99 |
+| 950FF | 14.91 | −13.07 | 37.02 |
+| 980FF | 32.16 | 10.45 | 51.55 |
 
-Case 960 sun zone (free-floating): mean 28.75 °C, minimum 5.08 °C, maximum
-50.82 °C.
+Case 960 sun zone (free-floating): mean 28.66 °C, minimum 5.49 °C, maximum
+51.88 °C.
 
-Sensitivity to the surface coefficients (same inputs):
+Sensitivity to the surface coefficients (same inputs, hourly angular g-value):
 
 | Coefficients | 600 H / C | 900 H / C | Low Mass | High Mass |
 |---|---|---|---:|---:|
-| `ashrae_convective` (Tables 7-7/7-9, convective) | 4.417 / 6.251 | 1.779 / 2.944 | 20/21 | 17/19 |
-| `ashrae_combined` (Tables 7-7/7-9, combined) | 3.921 / 6.611 | 1.595 / 3.678 | 20/21 | 12/19 |
+| `ashrae_convective` (Tables 7-7/7-9, convective) | 4.417 / 6.202 | 1.652 / 2.711 | 21/21 | 17/19 |
+| `ashrae_combined` (Tables 7-7/7-9, combined) | 3.921 / 6.561 | 1.499 / 3.496 | 20/21 | 10/19 |
 
 ## HTML reports
 
@@ -224,13 +248,16 @@ and 995 is Case 980 with the 20/20 thermostat (Table 7-14).
   1700 m³/h → 11.17 h⁻¹. The 0.414 of Table 7-4 is the same correction
   referred to a sea-level density of 1.2255 kg/m³.
 - **Window (Tables 7-10 to 7-12).** g_value = normal-incidence SHGC 0.769; the
-  incidence-angle dependence enters the factor F_w (ISO 52016-1, Formula
-  E.3), computed from the normative weather as an irradiance-weighted annual
-  mean: angular SHGC of Table 7-12 (interpolated in cos θ, Section
-  7.2.1.11.3) for beam radiation, hemispherical SHGC 0.670 for diffuse
-  radiation (isotropic sky, ground reflectance 0.2). F_w = 0.859 south, 0.882
-  east, 0.875 west. The 660 and 670 windows (Tables 7-17 to 7-24) are treated
-  the same way.
+  incidence-angle dependence is applied **hour by hour** through the optional
+  engine input `solar_transmittance_angular`: angular SHGC of Table 7-12
+  (interpolated in cos θ, Section 7.2.1.11.3) on the ISO 52010-1 beam and
+  circumsolar irradiance, hemispherical SHGC 0.670 on the diffuse and
+  ground-reflected irradiance. The 660 and 670 windows (Tables 7-17 to 7-24)
+  are treated the same way. ISO 52016-1 itself (Formula E.3) uses one constant
+  F_w; `case_definitions.WINDOW_FW_MODE = "annual"` reproduces that with the
+  irradiance-weighted annual mean (F_w = 0.859 south, 0.882 east, 0.875 west),
+  which over-predicts summer solar gains: the same calculation month by month
+  gives 0.72 in June and 0.96 in December.
 - **Site (Table A1-1).** 39.833 N, 104.650 W, 1650 m, UTC−7.
 - **construction_class** per surface: Case 600 walls and roof `class_d`,
   floor `class_i`; Case 900 walls and floor `class_i`, roof `class_d`.
@@ -276,7 +303,8 @@ Computed with the multizone engine (`simulate_envelope_multizone_free_floating`,
 - no air exchange between the zones (Section 7.2.2.2.7.6).
 
 On a single zone the multizone engine reproduces the single-zone engine
-exactly for cases 600 and 900 (4.417/6.251 and 1.779/2.944 MWh, same peaks),
+exactly for cases 600 and 900 (checked with the annual F_w: 4.417/6.251 and
+1.779/2.944 MWh, same peaks),
 so the 960 − 900 difference compares the same model. The `c_int_per_A_us`
 parameter of the multizone engine (default 10000 J/m²K, unchanged) allows 0,
 as used for the empty test cell.
@@ -294,22 +322,70 @@ Monthly loads (Section 7.3.2.4):
 
 | Month | Heating MWh | Cooling MWh | Peak heating kW | Peak cooling kW |
 |---:|---:|---:|---:|---:|
-| January | 0.293 | 0.037 | 2.345 | 1.721 |
-| February | 0.313 | 0.008 | 2.638 | 0.794 |
-| March | 0.124 | 0.090 | 1.793 | 1.762 |
-| April | 0.267 | 0.047 | 2.049 | 1.583 |
-| May | 0.029 | 0.188 | 1.284 | 2.048 |
-| June | 0.000 | 0.528 | 0.000 | 2.387 |
-| July | 0.000 | 0.507 | 0.000 | 2.396 |
-| August | 0.000 | 0.612 | 0.000 | 2.688 |
-| September | 0.000 | 0.555 | 0.022 | 2.945 |
-| October | 0.093 | 0.280 | 1.443 | 2.836 |
-| November | 0.321 | 0.050 | 2.375 | 1.813 |
-| December | 0.341 | 0.042 | 2.224 | 1.542 |
+| January | 0.247 | 0.073 | 2.291 | 2.247 |
+| February | 0.281 | 0.021 | 2.625 | 1.164 |
+| March | 0.123 | 0.091 | 1.795 | 1.898 |
+| April | 0.282 | 0.030 | 2.051 | 1.341 |
+| May | 0.035 | 0.128 | 1.287 | 1.725 |
+| June | 0.000 | 0.425 | 0.000 | 1.979 |
+| July | 0.000 | 0.412 | 0.000 | 2.031 |
+| August | 0.000 | 0.530 | 0.000 | 2.561 |
+| September | 0.000 | 0.521 | 0.016 | 2.893 |
+| October | 0.090 | 0.316 | 1.441 | 2.961 |
+| November | 0.296 | 0.084 | 2.328 | 2.257 |
+| December | 0.297 | 0.078 | 2.218 | 2.074 |
 
-Annual peaks: heating 2.638 kW (February 9, 05:00), cooling 2.945 kW
-(September 11, 14:00). The hourly values of February 1 and July 14 (Section
+Annual peaks: heating 2.625 kW (February 9, 05:00), cooling 2.961 kW
+(October 1, 13:00). The hourly values of February 1 and July 14 (Section
 7.3.8) are in [`reports/case_900.html`](reports/case_900.html).
+
+## Section 7.3 outputs without acceptance range
+
+Section 7.3 asks for more outputs than the annual loads graded by Annex A3.
+`section7_outputs.py` computes them and compares each with the spread
+(minimum–maximum) of the six example programs of Annex B8 (BSIMAC, CSE, DeST,
+EnergyPlus, ESP-r, TRNSYS). The spread is not a criterion of the standard; the
+example values are copyright ASHRAE and are read from
+`Standards/local_reference_data/ashrae140_2023_section7_examples.json`, which
+`section7_example_results.py` extracts from `Std140_TF_Results.xlsx`.
+
+132 of 167 outputs are inside the spread (111 with the annual F_w):
+
+| Output (Section 7.3) | Inside the spread | Outside |
+|---|---:|---|
+| Annual incident solar radiation, Case 600, 5 surfaces | 5 of 5 | — |
+| Free-float mean / min / max, 600FF–980FF and 960 sun zone | 16 of 21 | maxima of 600FF, 650FF, 680FF high; 650FF mean high; 680FF min low |
+| Annual peak heating, 21 cases | 21 of 21 | — |
+| Annual peak sensible cooling, 21 cases | 19 of 21 | 630 and 960 slightly high |
+| Sky temperature mean / min / max | 1 of 3 | mean and minimum too warm (outdoor air − 11 K) |
+| Monthly loads and peaks, Cases 600 and 900 | 70 of 96 | mostly spring and autumn months, Case 900 winter cooling |
+
+Findings:
+
+- **Incident solar radiation is right**: the ISO 52010-1 irradiance the engine
+  uses is inside the spread on all five surfaces, and on the horizontal it
+  returns the global horizontal irradiance of the weather file.
+- **The window g-value has to follow the angle of incidence.** With one
+  annual F_w (0.859 south) the summer solar gains were too high and the winter
+  ones too low: monthly cooling above every program from March to September
+  (Case 600 by up to 19%, Case 900 by up to 60% in April), low-mass cooling
+  peaks 2–5% low, 56 outputs out. With the hourly angular g-value the summer
+  months and the cooling peaks fall in the spread; what remains out is mostly
+  in spring and autumn and the free-float maxima of the low-mass cases, which
+  occur in autumn and winter with low sun and are now higher than every
+  program.
+- **Sky temperature**: the cases use the default external radiation model of
+  ISO 52016-1 (6.5.13.3), in which the sky is the outdoor air minus a constant
+  ΔΘ_er = 11 K: mean −0.1 °C, minimum −30.4 °C, maximum 29.0 °C, warmer than
+  the programs on average and in cold clear nights. With
+  `external_radiation_model="dynamic"` the sky temperature comes from
+  `sky_temperature_model`: Berdahl-Fromberg −6.0 / −39.2 / 21.2 °C, `epw_ir`
+  (measured infrared radiation of the weather file) −2.0 / −38.1 / 26.0 °C,
+  the latter inside the spread for all three values. The cases keep the
+  ISO default.
+
+`tests/test_ashrae140_section7_outputs.py` fails if an output now inside the
+spread leaves it; the outputs outside today are listed in `KNOWN_OUTSIDE`.
 
 ## In-depth cases (Section 7.2.3)
 
@@ -350,7 +426,11 @@ Tests: `tests/test_ashrae140_in_depth.py` (inputs as built and the sign of the d
 - **Shading of diffuse radiation.** ISO 52016-1 Annex F Method 1 shades direct
   radiation only; Method 2 refers to ISO/TR 52016-2 and is not implemented.
 - **Sky temperature (Section 7.3.2.3).** The engine does not expose a `T_sky`
-  series; this conditional output is not exported.
+  series; `section7_outputs.py` reports the one of the radiation model the
+  cases use (outdoor air − ΔΘ_er).
+- **Transmitted solar radiation (Section 7.3.1.6).** Not available: ISO 52016-1
+  models a window by its total solar energy transmittance (g, SHGC), not by the
+  transmitted radiation alone.
 - **Other Table A3-14 groups** (cooling equipment, heating equipment) and the
   Annex A2 documentation are not covered: this example alone is not a full
   declaration of conformity with Standard 140. The Section 11 air-side cases

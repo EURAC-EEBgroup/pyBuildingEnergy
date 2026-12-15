@@ -1,6 +1,6 @@
 """EN ISO 52016-3 adaptive window in the single-zone EN ISO 52016-1 engine.
 
-ASHRAE 140 Case 600 (Denver TMY3, south window 12 m2), the south window is made
+ASHRAE 140 Case 600 (Denver TMY3, south window 12 m2, constant annual F_w), the south window is made
 an external roller blind with automated control in an office with heating and
 cooling.  Annual energy needs [kWh] with the result of this implementation:
 
@@ -26,8 +26,21 @@ import pytest
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples" / "ashrae140_bestest"
 sys.path.insert(0, str(EXAMPLES_DIR))
 
-from case_definitions import build_case, WEATHER_FILE  # noqa: E402
+import case_definitions  # noqa: E402
+from case_definitions import WEATHER_FILE  # noqa: E402
 from pybuildingenergy.source.utils import ISO52016  # noqa: E402
+
+
+def build_case(mass):
+    """Case 600 with the constant annual window F_w (ISO 52016-1 E.3), the
+    window model the expected values below were computed with; the ASHRAE
+    harness default is the hourly angular g-value."""
+    mode = case_definitions.WINDOW_FW_MODE
+    case_definitions.WINDOW_FW_MODE = "annual"
+    try:
+        return case_definitions.build_case(mass)
+    finally:
+        case_definitions.WINDOW_FW_MODE = mode
 
 RETRACTED = {"g_value": 0.769, "u_value": 2.42, "tau_v": 0.8}
 EXTENDED = {"g_value": 0.10, "u_value": 1.5, "tau_v": 0.02}

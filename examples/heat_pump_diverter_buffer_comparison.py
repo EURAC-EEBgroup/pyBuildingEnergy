@@ -62,7 +62,7 @@ no_buffer_config.update({
 
 # --------------------------------------------------------------------------
 # 3. Scenario 2: same scheme + a return buffer tank on the heating branch
-#    only (the DHW tank's own loss is unchanged - it is the SAME bollitore
+#    only (the DHW tank's own loss is unchanged - it is the SAME cylinder
 #    in both scenarios). Values reused from the catalog's own
 #    "independent_services_with_buffer" example.
 # --------------------------------------------------------------------------
@@ -76,12 +76,12 @@ with_buffer_config.update({
 
 catalog["generation"]["hp_diverter_no_buffer"] = {
     "kind": "heat_pump",
-    "description": "PdC + deviatrice + bollitore ACS + radiante diretto, senza puffer.",
+    "description": "Heat pump + diverter valve + DHW cylinder + direct radiant system, no buffer.",
     "config": no_buffer_config,
 }
 catalog["generation"]["hp_diverter_with_buffer"] = {
     "kind": "heat_pump",
-    "description": "Come sopra, con puffer in serie sul ritorno riscaldamento.",
+    "description": "As above, with a buffer in series on the heating return.",
     "config": with_buffer_config,
 }
 

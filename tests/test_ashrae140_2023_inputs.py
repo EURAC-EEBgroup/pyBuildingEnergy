@@ -83,10 +83,22 @@ def test_infiltration_and_vent_fan_give_site_mass_flow():
     assert q_site == pytest.approx(1700.0, rel=1e-6)
 
 
-def test_window_uses_2023_shgc_and_angle_dependent_fw():
+def test_window_uses_2023_shgc_and_hourly_angular_g_value():
     bui = cd.build_case("light")
     win = _surface(bui, "South window")
     assert win["g_value"] == 0.769  # Table 7-11
+    assert "solar_transmittance_correction_factor" not in win
+    spec = win["solar_transmittance_angular"]
+    assert spec["incidence_angles_deg"] == list(range(0, 100, 10))
+    assert spec["g_values"] == list(cd.WINDOW_600["shgc_angular"])  # Table 7-12
+    assert spec["g_diffuse"] == 0.670
+
+
+def test_window_annual_fw_option(monkeypatch):
+    monkeypatch.setattr(cd, "WINDOW_FW_MODE", "annual")
+    bui = cd.build_case("light")
+    win = _surface(bui, "South window")
+    assert "solar_transmittance_angular" not in win
     fw_south = win["solar_transmittance_correction_factor"]
     # Below 1 (normal incidence) and above SHGC(70 deg)/SHGC_n: beam on a south
     # wall arrives at grazing angles in summer, so F_w can fall below the

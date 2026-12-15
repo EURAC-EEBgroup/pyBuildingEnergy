@@ -2222,6 +2222,96 @@ def _resolve_internal_convection_model(building_object, model_override=None) -> 
     return "table"
 
 
+ANGULAR_G_KEY = "solar_transmittance_angular"
+
+
+def _angular_window_spec(surface):
+    """Validated angle-dependent g-value of a window, or None.
+
+    Optional window input (pybuildingenergy extension of ISO 52016-1 E.3,
+    where F_w is one constant)::
+
+        "solar_transmittance_angular": {
+            "incidence_angles_deg": [0, 10, 20, ..., 90],
+            "g_values": [...],      # total solar energy transmittance (SHGC) at each angle
+            "g_diffuse": 0.670,     # hemispherical value, for diffuse and ground-reflected radiation
+        }
+
+    Returns ``(cos_table, ratio_table, ratio_diffuse)``: the g-values divided
+    by the normal-incidence one (first entry, angle 0), with the cosines in
+    increasing order for interpolation (linear in cos theta).
+    """
+    spec = surface.get(ANGULAR_G_KEY) if isinstance(surface, dict) else None
+    if spec is None:
+        return None
+    name = surface.get("name", "")
+    if not isinstance(spec, dict):
+        raise ValueError(f"Window '{name}': {ANGULAR_G_KEY} must be a dict")
+    try:
+        angles = np.asarray(spec["incidence_angles_deg"], dtype=float)
+        g_vals = np.asarray(spec["g_values"], dtype=float)
+        g_dif = float(spec["g_diffuse"])
+    except KeyError as exc:
+        raise ValueError(f"Window '{name}': {ANGULAR_G_KEY} needs {exc.args[0]!r}") from None
+    if angles.ndim != 1 or angles.size < 2 or angles.shape != g_vals.shape:
+        raise ValueError(f"Window '{name}': {ANGULAR_G_KEY} needs at least two angles "
+                         "and one g-value per angle")
+    if angles[0] != 0.0 or np.any(np.diff(angles) <= 0.0) or angles[-1] > 90.0:
+        raise ValueError(f"Window '{name}': {ANGULAR_G_KEY} angles must increase from 0 to at most 90 deg")
+    if (not np.all(np.isfinite(g_vals)) or np.any(g_vals < 0.0) or np.any(g_vals > 1.0)
+            or not 0.0 <= g_dif <= 1.0 or g_vals[0] <= 0.0):
+        raise ValueError(f"Window '{name}': {ANGULAR_G_KEY} g-values must be in [0, 1], "
+                         "with a positive value at normal incidence")
+    if surface.get("solar_transmittance_correction_factor") is not None:
+        raise ValueError(f"Window '{name}': give either {ANGULAR_G_KEY} or "
+                         "solar_transmittance_correction_factor, not both")
+    cos_tab = np.cos(np.radians(angles))[::-1]
+    ratio_tab = (g_vals / g_vals[0])[::-1]
+    return cos_tab, ratio_tab, g_dif / g_vals[0]
+
+
+def _has_angular_windows(building_object) -> bool:
+    if not isinstance(building_object, dict):
+        return False
+    return any(
+        isinstance(s, dict) and s.get(ANGULAR_G_KEY) is not None
+        for s in building_object.get("building_surface", []) or []
+    )
+
+
+def _angular_window_fw_series(surface, sim_df) -> np.ndarray:
+    """Hourly F_w of a window with an angle-dependent g-value.
+
+    F_w(t) = (r(theta_t) * I_dir(t) + r_dif * I_dif(t)) / (I_dir(t) + I_dif(t)),
+    with r the g-value relative to normal incidence and I_dir, I_dif the
+    ISO 52010-1 direct (with circumsolar) and diffuse (with ground-reflected)
+    irradiance on the window orientation. Cached on ``sim_df.attrs``.
+    """
+    cos_tab, ratio_tab, ratio_dif = _angular_window_spec(surface)
+    ori = surface.get("ISO52016_orientation_string")
+    cache = sim_df.attrs.setdefault("_angular_window_fw", {})
+    key = (surface.get("name", ""), ori, tuple(cos_tab), tuple(ratio_tab), ratio_dif)
+    if key in cache:
+        return cache[key]
+    cols = (f"I_sol_dir_w_{ori}", f"I_sol_dif_{ori}", f"cos_inc_{ori}")
+    missing = [c for c in cols if c not in sim_df.columns]
+    if missing:
+        raise ValueError(f"Window '{surface.get('name', '')}': {ANGULAR_G_KEY} needs the "
+                         f"ISO 52010-1 columns {missing} in the weather frame")
+    i_dir = np.clip(pd.to_numeric(sim_df[cols[0]], errors="coerce").to_numpy(float), 0.0, None)
+    i_dif = np.clip(pd.to_numeric(sim_df[cols[1]], errors="coerce").to_numpy(float), 0.0, None)
+    cos_inc = np.clip(pd.to_numeric(sim_df[cols[2]], errors="coerce").to_numpy(float), 0.0, 1.0)
+    i_dir = np.nan_to_num(i_dir)
+    i_dif = np.nan_to_num(i_dif)
+    r_dir = np.interp(np.nan_to_num(cos_inc), cos_tab, ratio_tab)
+    total = i_dir + i_dif
+    fw = np.full(total.shape, ratio_dif, dtype=float)
+    lit = total > 0.0
+    fw[lit] = (r_dir[lit] * i_dir[lit] + ratio_dif * i_dif[lit]) / total[lit]
+    cache[key] = fw
+    return fw
+
+
 def _surface_frame_area_fraction(surface, default: float = 0.25) -> float:
     """Frame area fraction F_fr of a window; ``default`` (ISO 52016-1 Table B.21) when not given."""
     if not isinstance(surface, dict):
@@ -3444,7 +3534,10 @@ class ISO52010:
         I_tot = pd.DataFrame({"I_sol_tot":I_dif_tot + I_dir_tot})
         I_tot['I_sol_dif'] = I_dif_tot
         I_tot['I_sol_dir'] = I_dir_tot
-        
+        # cos of the angle of incidence on the surface (negative: sun behind it),
+        # used by the optional angle-dependent window g-value.
+        I_tot.attrs["cos_incidence"] = np.asarray(solar_incidence_angle_ic_cos, dtype=float)
+
         if return_ground_reflected:
             # the ground-reflected part of I_dif_tot, needed by Annex F Method 2
             return (Solar_irradiance(solar_irradiance=I_tot), solar_altitude_angle,
@@ -3482,7 +3575,7 @@ def Calculation_ISO_52010(building_object, path_weather_file, weather_source="pv
     timezoneW = weatherData.utc_offset
 
     # Change time index
-    if len(sim_df) > 8760:  # In the case of a leap year, (ITA: anno bisestile)
+    if len(sim_df) > 8760:  # In the case of a leap year
         pass
     else:
         sim_df.index = pd.to_datetime(
@@ -3555,8 +3648,11 @@ def Calculation_ISO_52010(building_object, path_weather_file, weather_source="pv
             building_object=building_object,
             return_ground_reflected=True,
         )
+        _cos_incidence = Solar_irradiance.solar_irradiance.attrs.get("cos_incidence")
         Solar_irradiance.solar_irradiance.columns = [f'I_sol_tot_{orientation}',f'I_sol_dif_{orientation}',f'I_sol_dir_w_{orientation}']
         sim_df = pd.concat([sim_df, Solar_irradiance.solar_irradiance], axis=1)
+        if _cos_incidence is not None and _has_angular_windows(building_object):
+            sim_df[f"cos_inc_{orientation}"] = _cos_incidence
 
         Shading_factor = ISO52010.Shading_reduction_factor_window(
             solar_altitude_angle=alt,
@@ -3951,14 +4047,23 @@ class ISO52016:
         return ctx
 
     @staticmethod
-    def _corrected_window_g_value(surface, g_value_normal):
+    def _corrected_window_g_value(surface, g_value_normal, sim_df=None, tstep=None):
         """Return effective glazing g-value according to ISO 52016-1 E.3.
 
         Formula (E.3) is ``g_gl = F_w * g_gl,n``.  Table B.22 gives 0.90
         as the informative default for non-scattering glazing.  Set
         ``solar_transmittance_correction_factor`` to 1.0 only when the input
         ``g_value`` is already an incidence-corrected effective value.
+
+        Optional: a window with ``solar_transmittance_angular`` gets an hourly
+        F_w from its angle-dependent g-value (see ``_angular_window_spec``);
+        this needs ``sim_df`` and ``tstep``.
         """
+        if isinstance(surface, dict) and surface.get(ANGULAR_G_KEY) is not None:
+            if sim_df is None or tstep is None:
+                raise ValueError(f"Window '{surface.get('name', '')}': {ANGULAR_G_KEY} "
+                                 "needs the hourly weather frame")
+            return float(g_value_normal) * float(_angular_window_fw_series(surface, sim_df)[tstep])
         fw = float(surface.get("solar_transmittance_correction_factor", 0.90))
         if not np.isfinite(fw) or not 0.0 <= fw <= 1.0:
             raise ValueError(
@@ -4697,11 +4802,15 @@ class ISO52016:
             movable_key = s.get("name", "surface") if (
                 s.get("movable_shading") is not None or s.get("adaptive_envelope") is not None
             ) else None
-            fw_key = (
-                float(s.get("solar_transmittance_correction_factor", 0.90))
-                if s.get("type") == "transparent"
-                else None
-            )
+            angular_spec = _angular_window_spec(s) if s.get("type") == "transparent" else None
+            if angular_spec is not None:
+                fw_key = ("angular", tuple(angular_spec[0]), tuple(angular_spec[1]), angular_spec[2])
+            else:
+                fw_key = (
+                    float(s.get("solar_transmittance_correction_factor", 0.90))
+                    if s.get("type") == "transparent"
+                    else None
+                )
             construction_class_key = s.get("construction_class", None)
             key = (
                 tstr, ostr, s["type"], bnd, zone, adjacent_zone, movable_key, fw_key,
@@ -4738,7 +4847,10 @@ class ISO52016:
                 b["movable_shading"] = copy.deepcopy(s["movable_shading"])
             if b.get("adaptive_envelope") is None and s.get("adaptive_envelope") is not None:
                 b["adaptive_envelope"] = copy.deepcopy(s["adaptive_envelope"])
-            if b.get("solar_transmittance_correction_factor") is None and s.get("type") == "transparent":
+            if angular_spec is not None:
+                if b.get(ANGULAR_G_KEY) is None:
+                    b[ANGULAR_G_KEY] = copy.deepcopy(s[ANGULAR_G_KEY])
+            elif b.get("solar_transmittance_correction_factor") is None and s.get("type") == "transparent":
                 b["solar_transmittance_correction_factor"] = fw_key
             if b.get("construction_class") is None and construction_class_key is not None:
                 b["construction_class"] = construction_class_key
@@ -4836,7 +4948,9 @@ class ISO52016:
                 if one_minus_ffr > 0.0:
                     gf_sum = sum(c["weight"] for c in b["components"])
                     agg["g_value"] = gf_sum / (area_tot * one_minus_ffr)
-            if b["type"] == "transparent":
+            if b["type"] == "transparent" and b.get(ANGULAR_G_KEY) is not None:
+                agg[ANGULAR_G_KEY] = b[ANGULAR_G_KEY]
+            elif b["type"] == "transparent":
                 agg["solar_transmittance_correction_factor"] = b.get(
                     "solar_transmittance_correction_factor", 0.90
                 )
@@ -6185,7 +6299,7 @@ class ISO52016:
                 if col not in sim_df.columns:
                     continue
                 _, g_val, _ = cls._window_movable_shading_properties(surf, sim_df, tstep)
-                g_val = cls._corrected_window_g_value(surf, g_val)
+                g_val = cls._corrected_window_g_value(surf, g_val, sim_df, tstep)
                 area = float(surf.get("area", 0.0))
                 i_tot = float(sim_df[col].iloc[tstep])
                 try:
@@ -8059,6 +8173,12 @@ class ISO52016:
                 "Temperature_and_Energy_needs_calculation_multizone"
             )
         zone_names = [z["name"] for z in zones]
+        if kwargs.get("plant") is not None:
+            raise ValueError(
+                "plant is supported only by the single-zone calculation "
+                "(Temperature_and_Energy_needs_calculation); the hybrid multizone "
+                "runs each zone several times and would share one plant between zones."
+            )
         coupling_h_ci_model = kwargs.get("internal_convection_model", None)
         coupling_h_ce_model = kwargs.get("external_convection_model", None)
         coupling_h_ce_min = kwargs.get("external_convection_h_min", None)
@@ -8567,6 +8687,10 @@ class ISO52016:
                 f"expected one of {sorted(valid_control_modes)}."
             )
 
+        if control_mode != "standard" and kwargs.get("plant") is not None:
+            raise ValueError(
+                f"plant is supported only with control_mode='standard', not {control_mode!r}."
+            )
         target = (
             cls._Temperature_and_Energy_needs_calculation_core
             if control_mode == "standard"
@@ -8629,6 +8753,19 @@ class ISO52016:
         :param f_H_c: convective fraction of the heating system per thermally conditioned zone (if system specific). Default: 1
         :param f_C_c: convective fraction of the cooling system per thermally conditioned zone (if system specific). Default: 1
         :param delta_Theta_er: average difference between external air temperature and sky temperature. Default: 11 for intermediate zones, 13 for tropical areas, and 9 for subpolar areas
+        :param plant: optional, keyword only (library extension, not the ISO 52016-1 method). Default
+            ``None``: the heating/cooling limits are the constant ``system_capacities`` (unchanged
+            behaviour). When given, after the warm-up the hourly loop calls
+            ``plant.available(theta_ext, theta_room, phi_dhw_w)`` every hour, where ``theta_room`` is
+            the operative temperature of the previous hour; the returned object must have
+            ``heating_w`` and ``cooling_w`` (W, >= 0) and replaces the heating/cooling limits of that
+            hour (a limit of 0, i.e. no heating or no cooling set point, stays 0). When the power is
+            not enough the zone temperature drifts from the set point, as with the constant
+            capacity. If the plant has ``settle(phi_hc_w, theta_op)`` it is called after each hour
+            with the delivered power (heating > 0, cooling < 0) and the resulting operative
+            temperature. Outputs ``plant_heating_capacity_W`` / ``plant_cooling_capacity_W``.
+        :param plant_dhw_w: optional hourly DHW load in W passed to ``plant.available``, with the
+            warm-up hours (length of the simulation) or without them (length of the results).
 
         .. note::
             INPUT:
@@ -9111,7 +9248,7 @@ class ISO52016:
         #                        title="Annual Profiles — Hourly")
         # fig.show()
 
-        # # grafico a medie giornaliere solo per alcune categorie
+        # # daily-mean chart for some categories only
         # fig_day = gen.plot_annual_profiles(categories=["ventilation","heating","cooling","occupancy"],
         #                                 freq="D", include_weekend_shading=True,
         #                                 title="Annual Profiles — Daily Average")
@@ -9155,7 +9292,7 @@ class ISO52016:
             for i, stype in enumerate(surface_types)
             if stype in ("OP", "W")
         }
-        E_trans_loss_by_surface_Wh = {name: 0.0 for name in surface_names}  # riempiamo solo per OP/W
+        E_trans_loss_by_surface_Wh = {name: 0.0 for name in surface_names}  # filled only for OP/W
 
 
         win_col_for_index = {}
@@ -9246,6 +9383,29 @@ class ISO52016:
         _dtheta_spatial = cls._spatial_setpoint_adjustment_months(
             building_object, sim_df, profile_df, t_Th.thermal_bridge_heat
         )
+        # Optional plant coupling (library extension, not the ISO 52016-1 method; off by default).
+        # Without ``plant`` the heating/cooling limits are the constant system capacities as before.
+        plant = kwargs.get("plant")            # object with available() and, optionally, settle()
+        plant_dhw = kwargs.get("plant_dhw_w")  # hourly DHW load in W, optional
+        if plant is not None and not callable(getattr(plant, "available", None)):
+            raise TypeError("plant must provide available(theta_ext, theta_room, phi_dhw_w)")
+        _plant_settle = getattr(plant, "settle", None) if plant is not None else None
+        _plant_dhw_offset = 0
+        if plant is not None and plant_dhw is not None:
+            plant_dhw = np.asarray(plant_dhw, dtype=float).ravel()
+            if len(plant_dhw) == Tstepn:
+                _plant_dhw_offset = 0
+            elif len(plant_dhw) == Tstepn - Tstep_first_act:
+                _plant_dhw_offset = Tstep_first_act   # series without the warm-up hours
+            else:
+                raise ValueError(
+                    f"plant_dhw_w has {len(plant_dhw)} values; expected {Tstepn} "
+                    f"(with warm-up) or {Tstepn - Tstep_first_act} (without warm-up)"
+                )
+            if not np.all(np.isfinite(plant_dhw)):
+                raise ValueError("plant_dhw_w must contain only finite values")
+        _plant_cap_H = np.full(Tstepn, np.nan) if plant is not None else None
+        _plant_cap_C = np.full(Tstepn, np.nan) if plant is not None else None
         with tqdm(total=Tstepn) as pbar:
             n_w = 0
             for Tstepi in range(start_idx, Tstepn):
@@ -9300,6 +9460,31 @@ class ISO52016:
                     else:
                         power_cooling_max = building_object.power_cooling_max
                         power_cooling_max_act = power_cooling_max
+
+                # Optional plant: hourly available capacity instead of the constant one
+                # (only after the warm-up; a limit of 0 means the system is absent and stays 0).
+                capacity = None
+                if plant is not None and Tstepi >= warmup_hours:
+                    room = Theta_op_act[Tstepi - 1] if Tstepi > 0 else float(T2m_arr[Tstepi])
+                    if plant_dhw is not None:
+                        _k = Tstepi - _plant_dhw_offset
+                        phi_dhw = float(plant_dhw[_k]) if _k >= 0 else 0.0
+                    else:
+                        phi_dhw = 0.0
+                    capacity = plant.available(float(T2m_arr[Tstepi]), float(room), phi_dhw)
+                    _cap_h = float(capacity.heating_w)
+                    _cap_c = float(capacity.cooling_w)
+                    if not (np.isfinite(_cap_h) and np.isfinite(_cap_c)) or _cap_h < 0 or _cap_c < 0:
+                        raise ValueError(
+                            f"plant.available() returned heating_w={_cap_h}, cooling_w={_cap_c} "
+                            f"at step {Tstepi}: both must be finite and >= 0"
+                        )
+                    if power_heating_max_act:                 # 0 = heating absent
+                        power_heating_max_act = _cap_h
+                    if power_cooling_max_act:
+                        power_cooling_max_act = -_cap_c       # cooling is negative in the solver
+                    _plant_cap_H[Tstepi] = _cap_h
+                    _plant_cap_C[Tstepi] = _cap_c
 
                 # Default HVAC mode columns (0 = free-float, 1 = heating candidate, 2 = cooling candidate).
                 # Keep them always defined to avoid accidental references in single-mode branches.
@@ -9362,7 +9547,7 @@ class ISO52016:
                                     building_object["building_surface"][Eli], sim_df, Tstepi
                                 )
                                 g_step = cls._corrected_window_g_value(
-                                    building_object["building_surface"][Eli], g_step
+                                    building_object["building_surface"][Eli], g_step, sim_df, Tstepi
                                 )
                             else:
                                 g_step = 0.90 * g_gl_wi_t[Eli]
@@ -9814,6 +9999,11 @@ class ISO52016:
                         Theta_op_act[Tstepi] = Theta_int_op[Tstepi, 0]
                         colB_act = 0
 
+                # Optional plant: report the power actually delivered and the resulting
+                # operative temperature, so the plant can update its state (storage, etc.).
+                if capacity is not None and callable(_plant_settle):
+                    _plant_settle(float(Phi_HC_nd_act[Tstepi]), float(Theta_op_act[Tstepi]))
+
                 # Append ventilation diagnostics once per timestep (outside the
                 # while loop so HVAC re-solving iterations do not duplicate entries).
                 H_ve_nat_all.append(_H_ve_nat_tstep)
@@ -9949,10 +10139,6 @@ class ISO52016:
                         )
 
 
-                if Tstep_first_act <= Tstepi < Tstep_first_act + 6:  # primi 6 passi attivi di debug
-                    print(f"[t={Tstepi}] T_op0={Theta_int_op[Tstepi,0]:.2f}  Phi_HC={Phi_HC_nd_act[Tstepi]:.1f}  "
-                        f"int_gains={float(int_gains):.1f}  Phi_solar={float(Phi_sol_dir_zt_t):.1f}  "
-                        f"H_ve_nat={float(H_ve_nat):.3f}")
                 if _adaptive_ctx is not None:
                     _adaptive_ctx.record(Tstepi, Theta_op_act[Tstepi], Phi_HC_nd_act[Tstepi])
                 pbar.update(1)
@@ -10019,13 +10205,6 @@ class ISO52016:
             "energy_accumulated_zone": _clamp(E_storage_Wh),  # can be non-zero on hourly basis, ~0 on annual basis
         }
 
-        # numeric check
-        _inputs = inputs_Wh
-        _outs_plus_storage = outputs_Wh + _clamp(E_storage_Wh)
-        _res = _inputs - _outs_plus_storage
-        _rel = _res / max(1.0, _inputs)
-        print(f"SANKEY CHECK  inputs={_inputs:.1f}  outputs+storage={_outs_plus_storage:.1f}  residual={_res:.1f} Wh ({100*_rel:.3f}%)")
-
         # =========================
         #  HOURLY AND ANNUAL RESULTS
         # =========================
@@ -10046,6 +10225,9 @@ class ISO52016:
             _adaptive_log = _adaptive_ctx.to_dataframe()
             for _col in _adaptive_log.columns:
                 hourly_results[_col] = _adaptive_log[_col].reindex(hourly_results.index)
+        if _plant_cap_H is not None:
+            hourly_results["plant_heating_capacity_W"] = _plant_cap_H[act_slice]
+            hourly_results["plant_cooling_capacity_W"] = _plant_cap_C[act_slice]
 
         # Zone air and ventilation diagnostics
         _h_ve_arr = np.array(H_ve_nat_all[1:Tstepn + 1], dtype=float)[act_slice]
@@ -10636,7 +10818,7 @@ class ISO52016:
             a = np.asarray(arrlike, dtype=float)
             return np.isfinite(a).all() and a.max() > 0 and a.sum() > 0
 
-        # fallback: se heating/cooling/ventilation profili sono piatti (tutti 0), usa occupancy
+        # fallback: if the heating/cooling/ventilation profiles are flat (all 0), use occupancy
         for cat in ("heating","cooling","ventilation"):
             col = f"{cat}_profile"
             if not _has_energy(profile_df[col].values):
@@ -10674,7 +10856,7 @@ class ISO52016:
         #                        title="Annual Profiles - Hourly")
         # fig.show()
 
-        # # grafico a medie giornaliere solo per alcune categorie
+        # # daily-mean chart for some categories only
         # fig_day = gen.plot_annual_profiles(categories=["ventilation","heating","cooling","occupancy"],
         #                                 freq="D", include_weekend_shading=True,
         #                                 title="Annual Profiles - Daily Average")
@@ -10721,7 +10903,7 @@ class ISO52016:
             for i, stype in enumerate(surface_types)
             if stype in ("OP", "W")
         }
-        E_trans_loss_by_surface_Wh = {name: 0.0 for name in surface_names}  # riempiamo solo per OP/W
+        E_trans_loss_by_surface_Wh = {name: 0.0 for name in surface_names}  # filled only for OP/W
 
 
         win_col_for_index = {}
@@ -10732,7 +10914,7 @@ class ISO52016:
                     win_col_for_index[i] = f"W_{nm}"
 
         # ------------------------------------------------------------------
-        # ESCLUDI IL MESE DI WARM-UP DAL SANKEY
+        # EXCLUDE THE WARM-UP MONTH FROM THE SANKEY
         # ------------------------------------------------------------------
         warmup_hours = int(kwargs.get("warmup_hours", 744))
         Tstep_first_act = max(0, min(warmup_hours, Tstepn))
@@ -10965,7 +11147,7 @@ class ISO52016:
                                     building_object["building_surface"][Eli], sim_df, Tstepi
                                 )
                                 g_step = cls._corrected_window_g_value(
-                                    building_object["building_surface"][Eli], g_step
+                                    building_object["building_surface"][Eli], g_step, sim_df, Tstepi
                                 )
                             else:
                                 g_step = 0.90 * g_gl_wi_t[Eli]
@@ -11582,10 +11764,6 @@ class ISO52016:
                         )
 
 
-                if Tstepi < 6:  # primi 6 passi di debug
-                    print(f"[t={Tstepi}] T_op0={Theta_int_op[Tstepi,0]:.2f}  Phi_HC={Phi_HC_nd_act[Tstepi]:.1f}  "
-                        f"int_gains={float(int_gains):.1f}  Phi_solar={float(Phi_sol_dir_zt_t):.1f}  "
-                        f"H_ve_nat={float(H_ve_nat):.3f}")
                 theta_air_prev_causal = float(Theta_int_air[Tstepi, colB_act])
                 theta_op_prev_causal = float(Theta_int_op[Tstepi, colB_act])
                 theta_rad_prev_causal = float(Theta_int_r_mn[Tstepi, colB_act])
@@ -11654,13 +11832,6 @@ class ISO52016:
             "outputs": sankey_outputs,
             "energy_accumulated_zone": _clamp(E_storage_Wh),  # can be non-zero on hourly basis, ~0 on annual basis
         }
-
-        # numeric check
-        _inputs = inputs_Wh
-        _outs_plus_storage = outputs_Wh + _clamp(E_storage_Wh)
-        _res = _inputs - _outs_plus_storage
-        _rel = _res / max(1.0, _inputs)
-        print(f"SANKEY CHECK  inputs={_inputs:.1f}  outputs+storage={_outs_plus_storage:.1f}  residual={_res:.1f} Wh ({100*_rel:.3f}%)")
 
         # =========================
         #  HOURLY AND ANNUAL RESULTS

@@ -1,24 +1,24 @@
-# Luce naturale e artificiale nel multizona
+# Daylight and artificial lighting in the multizone engine
 
-Il modello opzionale `zone.daylight_lighting` valuta un punto di riferimento, non una mappa spaziale e non costituisce una verifica EN 17037. Disattivato per default. La luce artificiale copre prima la differenza tra il target e la luce naturale, entro la prestazione installata. Il suo calore sostituisce gli apporti di illuminazione preesistenti della zona: non configurarli due volte. L'illuminazione è accesa solo quando i profili di occupazione e illuminazione sono entrambi positivi.
+The optional model `zone.daylight_lighting` evaluates one reference point: it is not a spatial map and it is not an EN 17037 assessment. It is off by default. Artificial light first covers the difference between the target and the daylight, within the installed power. Its heat replaces the existing lighting gains of the zone: do not configure them twice. Lighting is on only when the occupancy and lighting profiles are both positive.
 
 ```python
 zone["daylight_lighting"] = {
     "method": "simplified", "target_lux": 300, "design_lux": 400,
     "installed_power_w": 200, "heat_fraction": 0.9, "mode": "continuous",
     "windows": {
-        "Nome finestra": {"a_dayl": 0.1, "b_dayl": 0.0, "H_gl_1m": 1.2},
-        # Per una finestra fissa aggiungere "tau_v": 0.7.
+        "Window name": {"a_dayl": 0.1, "b_dayl": 0.0, "H_gl_1m": 1.2},
+        # For a fixed window add "tau_v": 0.7.
     },
 }
 ```
 
-Il metodo usa 115 lm/W, la formula semplificata 52016-3 con coefficienti forniti dall'utente, la trasmittanza dell'effettivo stato adattivo e il fattore di ombreggiamento. La somma dei contributi di più finestre è un'approssimazione e richiede coefficienti calibrati per la stanza e per quel punto. I parametri vanno riferiti ai nomi degli elementi dopo l'aggregazione del solver. `mode` può essere `continuous` o `on_off`; `design_lux` è la luce artificiale prodotta a piena potenza sul punto e può essere inferiore al target. La luce artificiale calcolata è una stima lineare senza dimming minimo, standby o ballast.
+The method uses 115 lm/W, the simplified ISO 52016-3 formula with user-supplied coefficients, the transmittance of the actual adaptive state and the shading factor. Adding up the contributions of several windows is an approximation and requires coefficients calibrated for the room and for that point. The parameters must refer to the element names after the solver's aggregation. `mode` can be `continuous` or `on_off`; `design_lux` is the artificial light produced at full power at the point and can be lower than the target. The computed artificial light is a linear estimate without minimum dimming, standby or ballast.
 
-Le serie restituite dal solver sono `daylight_lux_<zona>`, `electric_lux_<zona>`, `total_lux_<zona>`, `lighting_power_W_<zona>` e `lighting_heat_W_<zona>`. Per l'energia integrare la potenza sul tempo. Gli stati sono nei campi `adaptive_<finestra>_*` allo stesso timestamp.
+The series returned by the solver are `daylight_lux_<zone>`, `electric_lux_<zone>`, `total_lux_<zone>`, `lighting_power_W_<zone>` and `lighting_heat_W_<zone>`. For energy, integrate the power over time. The states are in the fields `adaptive_<window>_*` at the same timestamp.
 
-## Risultati esterni (ad esempio Radiance)
+## External results (for example Radiance)
 
-Con `method: "external"`, `illuminance_lux` è un dizionario `{timestamp: lux}` con un valore per ogni passo del solver, incluso l'eventuale warm-up. I valori rappresentano l'illuminamento naturale effettivo del punto, già calcolato con clima, geometria, ombre e **stati effettivi**; non viene applicato nuovamente `tau_v`. Mancanze e dati non validi producono errore. Il formato timestamp accetta `YYYY-MM-DD HH:MM:SS` o ISO 8601 come quello dell'indice della simulazione.
+With `method: "external"`, `illuminance_lux` is a dictionary `{timestamp: lux}` with one value for each solver step, including any warm-up. The values are the actual daylight illuminance at the point, already computed with climate, geometry, shading and **actual states**; `tau_v` is not applied again. Missing or invalid data raise an error. The timestamp format accepts `YYYY-MM-DD HH:MM:SS` or ISO 8601, like the index of the simulation.
 
-Radiance non è lanciato dalla libreria: occorre modellare geometria, superfici, BSDF e clima, calcolare le serie per gli stati e comporle usando il log delle finestre. Poiché la luce artificiale cambia gli apporti termici e può cambiare i successivi stati adattivi, una semplice importazione a due passaggi non garantisce la coerenza: occorre iterare simulazioni termiche e illuminotecniche fino a convergenza degli stati, oppure realizzare una co-simulazione. Per più finestre è necessario considerare le loro combinazioni e le interazioni ottiche. Non si devono interpretare i risultati esterni con calendario, meteo o stati diversi come risultati accoppiati.
+The library does not run Radiance: you have to model geometry, surfaces, BSDFs and climate, compute the series for the states and combine them using the window log. Since artificial light changes the thermal gains and can change the following adaptive states, a simple two-pass import does not guarantee consistency: iterate thermal and lighting simulations until the states converge, or set up a co-simulation. For several windows, their combinations and optical interactions must be considered. External results computed with a different calendar, weather or states must not be interpreted as coupled results.

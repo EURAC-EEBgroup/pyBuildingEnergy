@@ -95,18 +95,18 @@ Builds the aggregate outputs:
 
 The table below summarizes the relationship between the script and the standard.
 
-| Norma | Cosa richiede | Stato nel codice |
+| Standard item | What it requires | Status in the code |
 |---|---|---|
-| Scope generale | Calcolo dell’energia per illuminazione e LENI per edifici residenziali e non residenziali | **Sì**, a livello generale |
-| Method 1 | Output per time step, annual energy `W`, LENI `W/A` | **Sì**, implementato |
-| Installed power | Somma delle potenze installate dei luminari | **Sì**, ma in forma semplificata |
-| Standby energy | Energia per controllo e battery charging | **Sì**, ma in forma aggregata |
-| Occupancy dependency factor `FO` | Derivazione da `FA` e `Foc`, con casi distinti | **Parziale** |
-| Daylight dependency factor `FD` | Calcolo tramite daylight supply factor e daylight control factor | **Parziale** |
-| Constant illuminance factor `FC` | Legato al maintenance factor e alla constant illuminance efficiency | **Parziale** |
-| Method 2 | Calcolo annuale budget con default data | **Solo parziale** |
-| Method 3 | Metered energy reale, somma letture meter | **No** come metodo distinto |
-| Quality control | Report con metodo usato, somme annuali, dichiarazione tolleranze | **No** come workflow esplicito |
+| General scope | Lighting energy and LENI for residential and non-residential buildings | **Yes**, at a general level |
+| Method 1 | Output per time step, annual energy `W`, LENI `W/A` | **Yes**, implemented |
+| Installed power | Sum of the installed power of the luminaires | **Yes**, in simplified form |
+| Standby energy | Energy for controls and battery charging | **Yes**, in aggregated form |
+| Occupancy dependency factor `FO` | Derived from `FA` and `Foc`, with separate cases | **Partial** |
+| Daylight dependency factor `FD` | Computed from the daylight supply factor and the daylight control factor | **Partial** |
+| Constant illuminance factor `FC` | Linked to the maintenance factor and the constant illuminance efficiency | **Partial** |
+| Method 2 | Annual budget calculation with default data | **Only partial** |
+| Method 3 | Actual metered energy, sum of meter readings | **No**, not as a separate method |
+| Quality control | Report with the method used, annual totals, declaration of tolerances | **No**, not as an explicit workflow |
 
 ## Parts aligned with the standard
 

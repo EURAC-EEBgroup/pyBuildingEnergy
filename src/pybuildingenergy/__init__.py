@@ -10,7 +10,7 @@ from importlib import import_module
 
 __author__ = "Daniele Antonucci, Ulrich Filippi Oberegger, Olga Somova"
 __email__ = "daniele.antonucci@eurac.edu"
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 
 _PUBLIC_IMPORTS = {
@@ -25,6 +25,8 @@ _PUBLIC_IMPORTS = {
     "EmissionSystemCalculator": (".source.emission_15316_2", "EmissionSystemCalculator"),
     "DistributionSimulationResult": (".source.distribution_15316_3", "DistributionSimulationResult"),
     "DistributionSystemCalculator": (".source.distribution_15316_3", "DistributionSystemCalculator"),
+    "Emission52031Calculator": (".source.emission_52031", "Emission52031Calculator"),
+    "default_distribution_config_52032_1": (".source.distribution_52032_1", "default_distribution_config"),
     "StorageSimulationResult": (".source.storage_15316_5", "StorageSimulationResult"),
     "StorageSystemCalculator": (".source.storage_15316_5", "StorageSystemCalculator"),
     "BoilerConfig": (".source.generation_15316_4_1", "BoilerConfig"),

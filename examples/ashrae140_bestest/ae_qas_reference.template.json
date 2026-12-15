@@ -121,5 +121,44 @@
    null
   ]
  },
- "_program_range": "minimum and maximum over the example programs, 'case|heating', 'case|sensible' or 'case|latent'"
+ "_program_range": "minimum and maximum over the example programs, 'case|heating', 'case|sensible' or 'case|latent'",
+ "annex_a3_ranges": {
+  "AE201|heating": [
+   null,
+   null
+  ],
+  "AE205|total": [
+   null,
+   null
+  ],
+  "AE245-AE205|total": [
+   null,
+   null
+  ],
+  "AE206|total": [
+   null,
+   null
+  ],
+  "AE226-AE206|total": [
+   null,
+   null
+  ],
+  "AE205|sensible": [
+   null,
+   null
+  ],
+  "AE245-AE205|sensible": [
+   null,
+   null
+  ],
+  "AE206|sensible": [
+   null,
+   null
+  ],
+  "AE226-AE206|sensible": [
+   null,
+   null
+  ]
+ },
+ "annex_a3_source": "ANSI/ASHRAE Standard 140-2023, Normative Annex A3, Tables A3-9 (heating coil load), A3-10 (cooling coil total load), A3-11 (cooling coil sensible load), kWh/h. Fill each [lower, upper] pair; 'A-B' is the difference of the two cases."
 }

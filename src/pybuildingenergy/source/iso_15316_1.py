@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 from pybuildingenergy.global_inputs import TB14 as TB14_backup
 from pybuildingenergy.source.emission_15316_2 import EmissionSystemCalculator
-from pybuildingenergy.source.distribution_15316_3 import DistributionSystemCalculator
+from pybuildingenergy.source.distribution_15316_3 import DistributionSystemCalculator, _pump_type
 from pybuildingenergy.source.generation_15316_4_1 import BoilerGeneratorCalculator
 
 class HeatingSystemCalculator:
@@ -65,10 +65,10 @@ class HeatingSystemCalculator:
         if θH_cr_flw < θH_em_flw_min - tol:
             self._add_hydraulic_alarm(
                 f'{circuit_code}_NODE_TEMPERATURE_INSUFFICIENT',
-                f'{circuit_code}: il nodo fornisce '
-                f'{θH_cr_flw:.2f} °C, inferiori ai {θH_em_flw_min:.2f} °C richiesti. '
-                'La valvola miscelatrice non può aumentare la temperatura: '
-                'la potenza richiesta non è fisicamente garantita.'
+                f'{circuit_code}: the node supplies '
+                f'{θH_cr_flw:.2f} °C, below the {θH_em_flw_min:.2f} °C required. '
+                'A mixing valve cannot raise the temperature: '
+                'the required power is not physically guaranteed.'
             )
             return 'node_temperature_insufficient', False
         if self.MIX_EM:
@@ -76,10 +76,10 @@ class HeatingSystemCalculator:
         if θH_cr_flw > θH_em_flw_min + tol:
             self._add_hydraulic_alarm(
                 f'{circuit_code}_MIXING_VALVE_REQUIRED',
-                f'{circuit_code}: il nodo fornisce '
-                f'{θH_cr_flw:.2f} °C, superiori ai {θH_em_flw_min:.2f} °C richiesti, '
-                'ma mixing_valve=False. Il calcolo applica una miscelazione virtuale; '
-                'verificare/progettare una valvola miscelatrice reale.'
+                f'{circuit_code}: the node supplies '
+                f'{θH_cr_flw:.2f} °C, above the {θH_em_flw_min:.2f} °C required, '
+                'but mixing_valve=False. The calculation applies a virtual mixing; '
+                'check/design a real mixing valve.'
             )
             return 'mixing_valve_required', True
         return 'direct_circuit_coherent', True
@@ -759,9 +759,9 @@ class HeatingSystemCalculator:
                 θH_nod_out = θH_em_flw_min
                 self._add_hydraulic_alarm(
                     f'C{self.selected_emm_cont_circuit + 2}_NODE_SETPOINT_RAISED',
-                    f'C.{self.selected_emm_cont_circuit + 2}: temperatura del nodo insufficiente '
-                    f'({θH_nod_out_controlled:.2f} °C < {θH_em_flw_min:.2f} °C richiesti); '
-                    'setpoint del nodo elevato alla temperatura minima richiesta dall’emettitore.'
+                    f'C.{self.selected_emm_cont_circuit + 2}: node temperature too low '
+                    f'({θH_nod_out_controlled:.2f} °C < {θH_em_flw_min:.2f} °C required); '
+                    'node setpoint raised to the minimum temperature required by the emitter.'
                 )
 
         return θH_nod_out
@@ -813,10 +813,10 @@ class HeatingSystemCalculator:
                 hydraulic_status = 'node_temperature_insufficient'
                 self._add_hydraulic_alarm(
                     'C2_NODE_TEMPERATURE_INSUFFICIENT',
-                    'C.2: il nodo fornisce '
-                    f'{θH_cr_flw:.2f} °C, inferiori ai {θH_em_flw_min:.2f} °C richiesti. '
-                    'La valvola miscelatrice non può aumentare la temperatura: '
-                    'la potenza richiesta non è fisicamente garantita.'
+                    'C.2: the node supplies '
+                    f'{θH_cr_flw:.2f} °C, below the {θH_em_flw_min:.2f} °C required. '
+                    'A mixing valve cannot raise the temperature: '
+                    'the required power is not physically guaranteed.'
                 )
                 θH_dis_flw = θH_cr_flw
             elif self.MIX_EM:
@@ -828,10 +828,10 @@ class HeatingSystemCalculator:
                 hydraulic_status = 'mixing_valve_required'
                 self._add_hydraulic_alarm(
                     'C2_MIXING_VALVE_REQUIRED',
-                    'C.2: il nodo fornisce '
-                    f'{θH_cr_flw:.2f} °C, superiori ai {θH_em_flw_min:.2f} °C richiesti, '
-                    'ma mixing_valve=False. Il calcolo applica una miscelazione virtuale; '
-                    'verificare/progettare una valvola miscelatrice reale.'
+                    'C.2: the node supplies '
+                    f'{θH_cr_flw:.2f} °C, above the {θH_em_flw_min:.2f} °C required, '
+                    'but mixing_valve=False. The calculation applies a virtual mixing; '
+                    'check/design a real mixing valve.'
                 )
                 θH_dis_flw = θH_em_flow
             else:
@@ -1059,6 +1059,7 @@ class HeatingSystemCalculator:
                 'design_delta_pressure_kPa': float(self.input_data.get('distribution_design_delta_pressure_kPa', 0.0)),
                 'pump_selection_factor': float(self.input_data.get('distribution_pump_selection_factor', 1.0)),
                 'pump_label_power_kW': float(self.input_data.get('distribution_pump_label_power_kW', 0.0)),
+                'pump_type': _pump_type(self.input_data.get('distribution_pump_type')),
                 'part_load_mode': str(self.input_data.get('distribution_part_load_mode', 'load')),
             },
         }
@@ -1085,7 +1086,10 @@ class HeatingSystemCalculator:
         for s in opts["pipe_sections"]:
             length = float(s["length_m"]) + float(s["equivalent_length_m"])
             psi    = float(s["linear_thermal_transmittance_W_mK"])
-            ambient = float(s["ambient_temperature_C"])
+            ambient = s["ambient_temperature_C"]
+            # a number is a constant; a string names an hourly column of the input
+            # timeseries (as in DistributionSystemCalculator), read per step below
+            ambient = ambient if isinstance(ambient, str) else float(ambient)
             recoverable = bool(s["recoverable"])
             sections.append((psi * length, ambient, recoverable))
             rec_mask.append(recoverable)
@@ -1093,9 +1097,15 @@ class HeatingSystemCalculator:
         # Design flow
         design_flow = float(opts["design_flow_m3_h"])
         nominal_power = float(opts["nominal_power_kW"])
+        if nominal_power <= _KWH_EPS:
+            # no nominal power declared: peak power of the series, as
+            # DistributionSystemCalculator does for the design flow and the part load
+            nominal_power = self._distribution_peak_kW()
         if design_flow <= _KWH_EPS and nominal_power > _KWH_EPS:
-            # _WATER_HEAT_CAPACITY_DENSITY_KWH_M3K = 1.163 by EN 15316 (kWh/(m3·K))
-            design_flow = nominal_power / (1.163 * float(opts["design_deltaT_K"]))
+            # same volumetric heat capacity as DistributionSystemCalculator
+            # (1.15 kWh/(m3·K), ISO 52032-1 Table 9 / EN 15316-3)
+            from pybuildingenergy.source.distribution_15316_3 import _WATER_HEAT_CAPACITY_DENSITY_KWH_M3K
+            design_flow = nominal_power / (_WATER_HEAT_CAPACITY_DENSITY_KWH_M3K * float(opts["design_deltaT_K"]))
 
         # Design head loss
         delta_p = float(opts["design_delta_pressure_kPa"])
@@ -1109,18 +1119,13 @@ class HeatingSystemCalculator:
 
         p_hydr = delta_p * design_flow / 3600.0 if design_flow > _KWH_EPS else 0.0
 
-        # Pump efficiency factor (constant per design point — depends only on p_hydr)
-        label_power = float(opts["pump_label_power_kW"])
+        # Pump efficiency factor: the same Eq.(26)-(28) / ISO 52032-1 (21)-(22) as
+        # DistributionSystemCalculator, including the EEI = 0.25 of formula (22)
         if p_hydr <= _KWH_EPS:
-            f_e = 0.0
-        elif label_power > _KWH_EPS:
-            f_e = label_power / p_hydr
+            f_e, eei = 0.0, float(opts["eei"])
         else:
-            p_hydr_W = p_hydr * 1000.0
-            if 1.0 < p_hydr_W < 2500.0:
-                f_e = (1.7 * p_hydr_W + 17.0 * (1.0 - np.exp(-0.3 * p_hydr_W))) / p_hydr_W
-            else:
-                f_e = max(float(opts["pump_selection_factor"]), 1.0)
+            f_e, eei_override = self._distribution_calc_cache._pump_efficiency_factor(p_hydr, opts)
+            eei = eei_override if eei_override is not None else float(opts["eei"])
 
         cp1, cp2 = _pump_control_constants("H", int(opts["pump_control_code"]))
 
@@ -1132,7 +1137,7 @@ class HeatingSystemCalculator:
             'f_e':                 f_e,
             'cp1':                 cp1,
             'cp2':                 cp2,
-            'eei':                 float(opts["eei"]),
+            'eei':                 eei,
             'hyd_corr':            float(opts["hydraulic_correction_factor"]),
             'rec_aux_fraction':    float(opts["recoverable_aux_fraction"]),
             'operation_mode':      opts["operation_mode"],
@@ -1142,6 +1147,119 @@ class HeatingSystemCalculator:
             'has_pump':            p_hydr > _KWH_EPS and design_flow > _KWH_EPS and delta_p > _KWH_EPS,
         }
         self._dist_eps = _KWH_EPS
+
+    def _distribution_supplied_temperatures(self):
+        """(supply, return) of the current step from the run_timeseries input, or None."""
+
+        df = getattr(self, '_distribution_input_df', None)
+        if df is None:
+            return None
+        cache = self.__dict__.setdefault('_distribution_temp_cache', {})
+        if 'pair' not in cache:
+            pair = None
+            for sup, ret in (('theta_H_dis_supply_C', 'theta_H_dis_return_C'), ('T_H_supply_C', 'T_H_return_C')):
+                if sup in df.columns and ret in df.columns:
+                    pair = (pd.to_numeric(df[sup], errors='coerce').to_numpy(dtype=float),
+                            pd.to_numeric(df[ret], errors='coerce').to_numpy(dtype=float))
+                    break
+                if (sup in df.columns) != (ret in df.columns):
+                    raise ValueError(f"distribution: give both {sup!r} and {ret!r} (Formula 1 needs the mean)")
+            cache['pair'] = pair
+        pair = cache['pair']
+        if pair is None:
+            return None
+        pos = int(getattr(self, '_current_emission_pos', 0))
+        sup, ret = float(pair[0][pos]), float(pair[1][pos])
+        if not (np.isfinite(sup) and np.isfinite(ret)):
+            return None  # missing value in this hour: computed temperatures
+        return sup, ret
+
+    def _bind_distribution_input(self, df):
+        """Attach the run_timeseries input to the analytic distribution (hourly columns)."""
+
+        self._distribution_input_df = df
+        # static part (design flow from the peak, pump design point) rebuilt for each series
+        self._distribution_fast = None
+        self._distribution_ambient_cache = {}
+        self._distribution_temp_cache = {}
+        self._distribution_column_cache = {}
+
+    def _end_series_run(self):
+        """Drop the per-series state set by run_timeseries (emission cache, row position,
+        hourly distribution inputs), so that a standalone compute_step() behaves as on a
+        new instance."""
+
+        self._emission_ts_cache = None
+        self._current_emission_pos = None
+        self._distribution_input_df = None
+        self._distribution_fast = None
+        self._distribution_ambient_cache = {}
+        self._distribution_temp_cache = {}
+        self._distribution_column_cache = {}
+
+    def _distribution_peak_kW(self) -> float:
+        """Peak emission input power [kW] of the bound series (distribution output)."""
+
+        df = getattr(self, '_distribution_input_df', None)
+        if df is None or len(df) == 0:
+            return 0.0
+        n = len(df)
+        step = np.full(n, float(self.tH_dis_i_ON), dtype=float)
+        for col in ('time_step_hours', 'dt_h'):
+            if col in df.columns:
+                step = pd.to_numeric(df[col], errors='coerce').to_numpy(dtype=float)
+                break
+        cache = getattr(self, '_emission_ts_cache', None)
+        if cache is not None and cache.get('n') == n:
+            q = np.asarray(cache['QH_em_i_in'], dtype=float)
+        else:
+            col = next((c for c in ('Q_H_kWh', 'Q_H', 'Q_h', 'Heating_needs') if c in df.columns), None)
+            if col is None:
+                return 0.0
+            need = pd.to_numeric(df[col], errors='coerce').fillna(0.0).to_numpy(dtype=float)
+            q = np.array([self.calculate_common_emission_parameters(x, 20.0)['QH_em_i_in'] if x > 0 else 0.0
+                          for x in need])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            power = np.where(step > 0, q / step, np.nan)
+        peak = np.nanmax(power) if np.isfinite(power).any() else 0.0
+        return max(float(peak), 0.0)
+
+    def _distribution_input_at(self, column: str, numeric: bool = True):
+        """Value of an optional hourly input column at the current step, or None."""
+
+        df = getattr(self, '_distribution_input_df', None)
+        if df is None or column not in df.columns:
+            return None
+        cache = self.__dict__.setdefault('_distribution_column_cache', {})
+        arr = cache.get(column)
+        if arr is None:
+            arr = (pd.to_numeric(df[column], errors='coerce').to_numpy(dtype=float) if numeric
+                   else df[column].astype(str).str.lower().to_numpy())
+            cache[column] = arr
+        value = arr[int(getattr(self, '_current_emission_pos', 0))]
+        if numeric:
+            value = float(value)
+            return value if np.isfinite(value) else None
+        return value
+
+    def _distribution_ambient_at(self, column: str) -> float:
+        """Hourly pipe surrounding temperature from a column of the run_timeseries input."""
+
+        df = getattr(self, '_distribution_input_df', None)
+        if df is None or column not in df.columns:
+            raise KeyError(
+                f"distribution ambient_temperature_C references column {column!r}, which is not "
+                "in the input timeseries of run_timeseries()."
+            )
+        cache = self.__dict__.setdefault('_distribution_ambient_cache', {})
+        arr = cache.get(column)
+        if arr is None:
+            arr = pd.to_numeric(df[column], errors='coerce').to_numpy(dtype=float)
+            cache[column] = arr
+        value = float(arr[int(getattr(self, '_current_emission_pos', 0))])
+        if not np.isfinite(value):
+            raise ValueError(f"distribution ambient column {column!r} has a non-numeric value")
+        return value
 
     def calculate_distribution_analytical(self, θH_dis_flw, θH_dis_ret, θint, QH_em_i_in):
         """
@@ -1159,6 +1277,13 @@ class HeatingSystemCalculator:
 
         q_out  = max(float(QH_em_i_in), 0.0)
         hours  = S['time_step_hours']
+        # step length of the run_timeseries input (as DistributionSystemCalculator reads it),
+        # e.g. 0.5 h for a 30-minute series; the configured duration otherwise
+        for col in ('time_step_hours', 'dt_h'):
+            step = self._distribution_input_at(col)
+            if step is not None:
+                hours = max(step, 0.0)
+                break
 
         # operation hours
         mode = S['operation_mode']
@@ -1174,11 +1299,18 @@ class HeatingSystemCalculator:
             op_hours = hours if q_out > EPS else 0.0
 
         mean_temp = 0.5 * (float(θH_dis_flw) + float(θH_dis_ret))
+        supplied = self._distribution_supplied_temperatures()
+        if supplied is not None:
+            # hourly supply / return given in the input (EN 15316-3 Table 10, ISO 52032-1
+            # Table 8): Formula (1) with those values instead of the computed ones
+            mean_temp = 0.5 * (supplied[0] + supplied[1])
 
         # Thermal losses
         q_loss = 0.0
         q_loss_rbl = 0.0
         for psi_L, ambient, recoverable in S['sections']:
+            if isinstance(ambient, str):
+                ambient = self._distribution_ambient_at(ambient)
             delta = mean_temp - ambient
             if delta < 0.0:
                 delta = 0.0
@@ -1198,6 +1330,11 @@ class HeatingSystemCalculator:
             beta = (power / nominal) if (nominal > EPS and op_hours > EPS) else 0.0
             if beta < 0.0:   beta = 0.0
             elif beta > 1.0: beta = 1.0
+        # hourly part load given in the input (EN 15316-3 Table 10 / ISO 52032-1 Table 8),
+        # as DistributionSystemCalculator does with a "beta_H_dis" column
+        beta_in = self._distribution_input_at('beta_H_dis')
+        if beta_in is not None:
+            beta = min(max(beta_in, 0.0), 1.0)
 
         # Pump auxiliary
         if not S['has_pump'] or beta <= EPS:
@@ -1208,6 +1345,13 @@ class HeatingSystemCalculator:
             epsilon = S['f_e'] * (S['cp1'] + S['cp2'] / beta) * S['eei'] / 0.25
             w_hydr  = S['p_hydr'] * beta * op_hours * S['hyd_corr']
             w_aux   = w_hydr * epsilon
+        if S['has_pump']:
+            # Eq.(29)/(30): "pump_mode_H" column, setback / boost phases
+            pump_mode = self._distribution_input_at('pump_mode_H', numeric=False)
+            if pump_mode == 'setback':
+                w_hydr = w_aux = S['p_hydr'] * hours
+            elif pump_mode == 'boost':
+                w_hydr = w_aux = 3.3 * S['p_hydr'] * hours
 
         aux_rbl = w_aux * S['rec_aux_fraction']
         aux_rvd = w_aux - aux_rbl
@@ -1852,50 +1996,57 @@ class HeatingSystemCalculator:
 
         idx_arr = df.index
 
-        # --- Precompute EN 15316-2 emission timeseries once (massive speedup) ---
-        self._precompute_emission_timeseries(df)
+        try:
+            # --- Precompute EN 15316-2 emission timeseries once (massive speedup) ---
+            self._precompute_emission_timeseries(df)
+            # hourly columns of the analytic distribution (ambient, supply / return, beta, ...)
+            self._bind_distribution_input(df)
 
-        results = []
-        for pos in range(n):
-            # Tell _calculate_emission_step which row we are on, so it can look
-            # up the precomputed cache instead of running EN 15316-2 again.
-            self._current_emission_pos = pos
+            results = []
+            for pos in range(n):
+                # Tell _calculate_emission_step which row we are on, so it can look
+                # up the precomputed cache instead of running EN 15316-2 again.
+                self._current_emission_pos = pos
 
-            qh    = float(qh_arr[pos])
-            θint  = float(top_arr[pos])
-            θext  = float(text_arr[pos])
-            idx   = idx_arr[pos]
+                qh    = float(qh_arr[pos])
+                θint  = float(top_arr[pos])
+                θext  = float(text_arr[pos])
+                idx   = idx_arr[pos]
 
-            # Filter by Q_H policy
-            if qh <= 0:
-                if not self.calc_when_QH_positive_only:
-                    res = self.compute_step(0.0, θint, θext)
-                    res_row = {'timestamp': idx}; res_row.update(res); results.append(res_row)
+                # Filter by Q_H policy
+                if qh <= 0:
+                    if not self.calc_when_QH_positive_only:
+                        res = self.compute_step(0.0, θint, θext)
+                        res_row = {'timestamp': idx}; res_row.update(res); results.append(res_row)
+                        continue
+
+                    # calc_when_QH_positive_only == True
+                    if self.off_compute_mode == 'idle':
+                        res_row = {'timestamp': idx}
+                        res_row.update(self._idle_row(0.0, θint, θext))
+                        results.append(res_row)
+                        continue
+                    elif self.off_compute_mode == 'temps':
+                        res_row = {'timestamp': idx}
+                        res = self._temps_row_when_off(θint, θext)
+                        res_row.update({'Q_h(kWh)': 0.0, 'T_op(°C)': θint, 'T_ext(°C)': θext})
+                        res_row.update(res)
+                        results.append(res_row)
+                        continue
+                    elif self.off_compute_mode == 'full':
+                        res = self.compute_step(0.0, θint, θext)
+                        res_row = {'timestamp': idx}; res_row.update(res); results.append(res_row)
                     continue
 
-                # calc_when_QH_positive_only == True
-                if self.off_compute_mode == 'idle':
-                    res_row = {'timestamp': idx}
-                    res_row.update(self._idle_row(0.0, θint, θext))
-                    results.append(res_row)
-                    continue
-                elif self.off_compute_mode == 'temps':
-                    res_row = {'timestamp': idx}
-                    res = self._temps_row_when_off(θint, θext)
-                    res_row.update({'Q_h(kWh)': 0.0, 'T_op(°C)': θint, 'T_ext(°C)': θext})
-                    res_row.update(res)
-                    results.append(res_row)
-                    continue
-                elif self.off_compute_mode == 'full':
-                    res = self.compute_step(0.0, θint, θext)
-                    res_row = {'timestamp': idx}; res_row.update(res); results.append(res_row)
-                continue
-
-            # Normal step
-            res = self.compute_step(qh, θint, θext)
-            res_row = {'timestamp': idx}
-            res_row.update(res)
-            results.append(res_row)
+                # Normal step
+                res = self.compute_step(qh, θint, θext)
+                res_row = {'timestamp': idx}
+                res_row.update(res)
+                results.append(res_row)
+        finally:
+            # the series caches are valid only inside this run: a later compute_step()
+            # on the same instance must not read the last row of this series
+            self._end_series_run()
 
         out_df = pd.DataFrame(results).set_index('timestamp')
         return out_df
@@ -2054,26 +2205,34 @@ class MultiZoneHeatingSystemCalculator:
         # ad-hoc single-row EmissionSystemCalculator fallback, i.e. two full
         # EmissionSystemCalculator runs per zone per hour instead of one
         # batch run per zone for the whole series.
-        for zone, calc in self.zone_calculators.items():
-            calc._precompute_emission_timeseries(zone_timeseries[zone])
-
-        system_rows = []
-        zone_rows = {zone: [] for zone in self.zone_calculators}
-        for pos, timestamp in enumerate(index):
+        try:
             for zone, calc in self.zone_calculators.items():
-                calc._current_emission_pos = pos
-            inputs = {
-                zone: zone_timeseries[zone].loc[timestamp].to_dict()
-                for zone in self.zone_calculators
-            }
-            step = self.compute_step(inputs)
-            system_row = {key: value for key, value in step.items() if key != 'zones'}
-            system_row['timestamp'] = timestamp
-            system_rows.append(system_row)
-            for zone, result in step['zones'].items():
-                row = dict(result)
-                row['timestamp'] = timestamp
-                zone_rows[zone].append(row)
+                calc._precompute_emission_timeseries(zone_timeseries[zone])
+                # hourly distribution inputs of the zone (supply / return, beta_H_dis,
+                # pump_mode_H, named ambient columns, time step), as in the single-zone run
+                calc._bind_distribution_input(zone_timeseries[zone])
+
+            system_rows = []
+            zone_rows = {zone: [] for zone in self.zone_calculators}
+            for pos, timestamp in enumerate(index):
+                for zone, calc in self.zone_calculators.items():
+                    calc._current_emission_pos = pos
+                inputs = {
+                    zone: zone_timeseries[zone].loc[timestamp].to_dict()
+                    for zone in self.zone_calculators
+                }
+                step = self.compute_step(inputs)
+                system_row = {key: value for key, value in step.items() if key != 'zones'}
+                system_row['timestamp'] = timestamp
+                system_rows.append(system_row)
+                for zone, result in step['zones'].items():
+                    row = dict(result)
+                    row['timestamp'] = timestamp
+                    zone_rows[zone].append(row)
+        finally:
+            # per-series state valid only inside this run (see HeatingSystemCalculator)
+            for calc in self.zone_calculators.values():
+                calc._end_series_run()
 
         return {
             'system': pd.DataFrame(system_rows).set_index('timestamp'),

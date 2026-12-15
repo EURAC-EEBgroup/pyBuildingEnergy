@@ -189,7 +189,9 @@ def _inputs_section(case_number: int) -> str:
             vr.fmt(s["convective_heat_transfer_coefficient_external"], 1),
             vr.fmt(s.get("solar_absorptance", 0), 2),
             vr.fmt(s.get("g_value"), 3) if s["type"] == "transparent" else "-",
-            vr.fmt(s.get("solar_transmittance_correction_factor"), 3) if s["type"] == "transparent" else "-",
+            ("hourly (angular SHGC)" if s.get("solar_transmittance_angular") is not None
+             else vr.fmt(s.get("solar_transmittance_correction_factor"), 3))
+            if s["type"] == "transparent" else "-",
             "; ".join(shading) or "-",
         ])
     sp = bui["building_parameters"]["temperature_setpoints"]

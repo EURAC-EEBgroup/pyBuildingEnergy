@@ -35,45 +35,45 @@ from pybuildingenergy.source.utils import ISO52016  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Genera report HTML con driver termici estivi per zona "
-            "a partire dai risultati multizona."
+            "Write an HTML report with the summer thermal drivers per zone "
+            "from the multizone results."
         )
     )
     parser.add_argument(
         "--hourly-csv",
         default=str(PROJECT_ROOT / "result_test" / "multizone_v1_hourly.csv"),
-        help="CSV orario multizona (es. multizone_v1_hourly.csv).",
+        help="Hourly multizone CSV (e.g. multizone_v1_hourly.csv).",
     )
     parser.add_argument(
         "--example-py",
         default=str(SCRIPT_DIR / "multizone_free_floating_example.py"),
-        help="Script che contiene building_object.",
+        help="Script containing building_object.",
     )
     parser.add_argument(
         "--weather-source",
         choices=["epw", "pvgis"],
         default="epw",
-        help="Sorgente meteo usata per ricostruire forcing.",
+        help="Weather source used to rebuild the forcing.",
     )
     parser.add_argument(
         "--weather-file",
         default=str(SCRIPT_DIR / "2020_Milan.epw"),
-        help="EPW usato quando --weather-source=epw.",
+        help="EPW used when --weather-source=epw.",
     )
     parser.add_argument(
         "--date-from",
         default="2020-06-01",
-        help="Inizio periodo report (YYYY-MM-DD).",
+        help="Start of the report period (YYYY-MM-DD).",
     )
     parser.add_argument(
         "--date-to",
         default="2020-08-31",
-        help="Fine periodo report (YYYY-MM-DD).",
+        help="End of the report period (YYYY-MM-DD).",
     )
     parser.add_argument(
         "--out-dir",
         default=str(PROJECT_ROOT / "result_test"),
-        help="Cartella output.",
+        help="Output folder.",
     )
     parser.add_argument(
         "--out-prefix",
@@ -108,7 +108,7 @@ def detect_time_column(df: pd.DataFrame) -> str:
         cl = str(c).lower()
         if "time" in cl or "date" in cl:
             return c
-    raise KeyError("Impossibile rilevare colonna tempo nel CSV.")
+    raise KeyError("Cannot detect the time column in the CSV.")
 
 
 def load_building_object_from_python(path_py: Path) -> dict:
@@ -122,7 +122,7 @@ def load_building_object_from_python(path_py: Path) -> dict:
         for target in node.targets:
             if isinstance(target, ast.Name) and target.id == "building_object":
                 if node.end_lineno is None:
-                    raise RuntimeError("Impossibile estrarre assegnazione building_object.")
+                    raise RuntimeError("Cannot extract the building_object assignment.")
                 assignment_code = "\n".join(lines[node.lineno - 1 : node.end_lineno])
                 break
         if assignment_code is not None:
@@ -216,7 +216,7 @@ def build_drivers(
 
     idx = hourly.index.intersection(sim_df.index)
     if len(idx) == 0:
-        raise ValueError("Nessun timestamp comune tra hourly multizona e forcing meteo.")
+        raise ValueError("No common timestamps between the hourly multizone results and the weather forcing.")
     hourly = hourly.reindex(idx)
     sim_df = sim_df.reindex(idx)
 
@@ -507,7 +507,7 @@ def main() -> None:
     date_to = pd.Timestamp(args.date_to) + pd.Timedelta(hours=23)
     df_hourly = df_hourly.loc[(df_hourly.index >= date_from) & (df_hourly.index <= date_to)].copy()
     if df_hourly.empty:
-        raise ValueError("Nessun dato hourly nel periodo selezionato.")
+        raise ValueError("No hourly data in the selected period.")
 
     building_object = load_building_object_from_python(example_py)
     drivers, summary = build_drivers(

@@ -92,6 +92,7 @@ def _load_reference():
         "qas": {k: tuple(v) for k, v in data["qas_coil_loads"].items()},
         "x_cco": data["qas_x_cco"],
         "range": {tuple(k.split("|")): tuple(v) for k, v in data["program_range"].items()},
+        "annex_a3": {tuple(k.split("|")): tuple(v) for k, v in data.get("annex_a3_ranges", {}).items()},
     }
 
 
@@ -237,3 +238,30 @@ def test_wet_coil_leaves_saturated_and_dry_coil_keeps_humidity():
     for case in ("AE103", "AE203", "AE205"):
         dry, _ = _run(case)
         assert dry.latent_cooling_coil_power_w == 0.0
+
+
+@needs_reference
+def test_coil_loads_within_annex_a3_ranges():
+    """Normative acceptance ranges of Annex A3 for the AE100/AE200 cases simulated here.
+
+    Table A3-9 heating coil load (AE201), Table A3-10 cooling coil total load and Table
+    A3-11 cooling coil sensible load (AE205, AE206 and the economizer differences
+    AE245 - AE205, AE226 - AE206), kWh/h.  A result is within range when lower <= value
+    <= upper (A3.1), with no widening."""
+    ranges = REFERENCE["annex_a3"]
+    if not ranges:
+        pytest.skip("Annex A3 ranges not in the local reference file (key 'annex_a3_ranges')")
+    loads = {case: _loads_kw(_run(case)[0]) for case in ("AE201", "AE205", "AE206", "AE226", "AE245")}
+    value = {
+        "heating": lambda c: loads[c][0],
+        "sensible": lambda c: loads[c][1],
+        "total": lambda c: loads[c][1] + loads[c][2],
+    }
+    assert len(ranges) == 9
+    outside = []
+    for (case, kind), (lo, hi) in ranges.items():
+        first, _, second = case.partition("-")
+        v = value[kind](first) - (value[kind](second) if second else 0.0)
+        if not lo <= v <= hi:
+            outside.append((case, kind, round(v, 4), lo, hi))
+    assert not outside, outside

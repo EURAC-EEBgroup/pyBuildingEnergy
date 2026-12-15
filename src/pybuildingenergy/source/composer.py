@@ -619,6 +619,38 @@ def run_zone(bui: dict[str, Any], weather_source: str, weather_file: str | None,
     return hourly
 
 
+# Hourly inputs of DistributionSystemCalculator (EN 15316-3 Table 10 / ISO 52032-1 Table 8)
+# that simulate() passes through from the hourly input when present: water temperatures,
+# part loads, pump modes and DHW tapping data.
+_DISTRIBUTION_HOURLY_INPUTS = (
+    "theta_H_dis_supply_C", "theta_H_dis_return_C", "T_H_supply_C", "T_H_return_C",
+    "theta_C_dis_supply_C", "theta_C_dis_return_C", "T_C_supply_C", "T_C_return_C",
+    "theta_W_dis_hot_C", "T_W_supply_C", "dhw_temperature_C", "theta_W_avg_C",
+    "beta_C_dis", "beta_W_dis", "pump_mode_C", "pump_mode_W",
+    "V_tap_W", "V_tap_W_l_h", "dhw_tapping", "tapping", "n_tap_W",
+    "t_tap_W_h", "dhw_tapping_hours",
+)
+
+
+# Hourly inputs of the emission calculators (EN 15316-2 / ISO 52031) passed through by
+# simulate(): the emitter fan running time t_h_rl [h per step].
+_EMISSION_HOURLY_INPUTS = ("t_h_rl",)
+
+# Hourly inputs of the heating path (HeatingSystemCalculator, analytic distribution):
+# supply / return water temperatures, part load, pump mode and the emitter fan time.
+_HEATING_HOURLY_INPUTS = ("theta_H_dis_supply_C", "theta_H_dis_return_C", "T_H_supply_C", "T_H_return_C",
+                          "beta_H_dis", "pump_mode_H") + _EMISSION_HOURLY_INPUTS
+
+
+def _with_hourly(frame: pd.DataFrame, hourly: pd.DataFrame, columns: tuple[str, ...]) -> pd.DataFrame:
+    """Copy the optional hourly input columns present in ``hourly`` into ``frame``."""
+
+    for col in columns:
+        if col in hourly.columns:
+            frame[col] = hourly[col].reindex(frame.index).to_numpy()
+    return frame
+
+
 def dhw_demand_kwh(index: pd.DatetimeIndex, dhw: dict[str, Any] | None) -> pd.Series:
     """Simplified DHW demand: V * 0.001163 * dT per day, spread on a fixed hourly profile (not EN 12831-3)."""
 
@@ -631,7 +663,27 @@ def dhw_demand_kwh(index: pd.DatetimeIndex, dhw: dict[str, Any] | None) -> pd.Se
     w[[18, 19, 20, 21]] = 0.1
     w[[22]] = 0.05
     w = w / w.sum()
-    return pd.Series(e_day * w[index.hour], index=index)
+    # energy of each step = integral of the hourly profile over [t, t + dt): a step inside
+    # one hour takes its share x dt, a step across hours (40 min, 90 min, 2 h ...) the
+    # exact pieces of each hour it covers.  Hourly steps keep the plain hourly share.
+    n = len(index)
+    if n > 1:
+        step = pd.Series(index).diff().dt.total_seconds().to_numpy()[1:] / 3600.0
+        step = np.append(step, np.median(step))
+    else:
+        step = np.array([1.0])
+    if np.allclose(step, 1.0, rtol=0.0, atol=1e-12) and (index.minute == 0).all() and (index.second == 0).all():
+        return pd.Series(e_day * w[index.hour], index=index)
+    cum = np.concatenate(([0.0], np.cumsum(w)))            # cum[k] = share of hours 0..k-1
+
+    def _share_until(x):                                   # profile integral from midnight
+        days = np.floor(x / 24.0)
+        r = x - 24.0 * days
+        k = np.minimum(np.floor(r).astype(int), 23)
+        return days + cum[k] + w[k] * (r - k)
+
+    start = (index.hour + index.minute / 60.0 + index.second / 3600.0).to_numpy(dtype=float)
+    return pd.Series(e_day * (_share_until(start + step) - _share_until(start)), index=index)
 
 
 def _series(hourly: pd.DataFrame, col: str, default: float = 0.0) -> pd.Series:
@@ -751,6 +803,74 @@ def _lighting_electricity(lcfg, hourly: pd.DataFrame, idx: pd.DatetimeIndex, dt:
     }
 
 
+# zones tried first when matching the clock shifts of a naive local-time index (the
+# others of the tz database are tried after these)
+_DST_ZONES_FIRST = (
+    "Europe/Rome", "Europe/London", "Europe/Athens", "America/New_York", "America/Chicago",
+    "America/Denver", "America/Los_Angeles", "Australia/Sydney", "Pacific/Auckland",
+    "America/Santiago", "America/Sao_Paulo", "Asia/Jerusalem", "America/Havana",
+)
+
+
+def _dst_transitions(zone: str, first: pd.Timestamp, last: pd.Timestamp):
+    """UTC instants (naive) of the offset changes of ``zone`` between two dates, with the
+    offset before and after each one."""
+    utc = pd.date_range(first.floor("D") - pd.Timedelta(days=2), last.ceil("D") + pd.Timedelta(days=2),
+                        freq="15min", tz="UTC")
+    local = utc.tz_convert(zone)
+    offset = (local.tz_localize(None) - utc.tz_localize(None)).to_numpy()
+    change = np.flatnonzero(offset[1:] != offset[:-1]) + 1
+    return [(utc[i].tz_localize(None), offset[i - 1], offset[i]) for i in change]
+
+
+def _clock_shift_zone(idx, off, dt) -> str | None:
+    """Name of a time zone whose daylight-saving transitions explain every off-size step of a
+    naive local-time index, or None.
+
+    The rows are taken as a uniform UTC grid shown in local time: across a transition at UTC
+    instant u, from offset o1 to o2, a step from t_a to t_b is a clock shift when
+    (t_b - o2) - (t_a - o1) is the time step and u falls in that UTC step.  A skipped hour
+    shows up as dt + 1 h, a repeated hour as dt - 1 h (0 for hourly rows).  Gaps or
+    duplicated rows elsewhere match no zone.
+    """
+    if getattr(idx, "tz", None) is not None:
+        return None  # a tz-aware index has absolute steps: no shift can appear
+    from zoneinfo import available_timezones
+
+    ts = pd.DatetimeIndex(idx)
+    pos = np.flatnonzero(off)
+    t_a, t_b = ts[pos], ts[pos + 1]
+    step = pd.Timedelta(hours=dt)
+    first, last = ts.min(), ts.max()
+    tried = set()
+    for zone in list(_DST_ZONES_FIRST) + sorted(available_timezones()):
+        if zone in tried:
+            continue
+        tried.add(zone)
+        try:
+            trans = _dst_transitions(zone, first, last)
+        except Exception:  # pragma: no cover - zone unknown to this tz database
+            continue
+        if not trans:
+            continue
+        used = set()
+        for a, b in zip(t_a, t_b):
+            hit = None
+            for k, (u, o1, o2) in enumerate(trans):
+                if k in used:
+                    continue
+                u_a, u_b = a - pd.Timedelta(o1), b - pd.Timedelta(o2)
+                if u_b - u_a == step and u_a < u <= u_b:
+                    hit = k
+                    break
+            if hit is None:
+                break
+            used.add(hit)
+        else:
+            return zone
+    return None
+
+
 def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> CompositionResult:
     """Run the pybuildingenergy simulation FROM the single combined JSON produced by compose_config()."""
 
@@ -767,7 +887,27 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
     if hourly is None:
         hourly = run_zone(bui, config["weather"]["source"], config["weather"]["file"], opt["hourly_cache_dir"])
     idx = hourly.index
-    dt = float(pd.Series(idx).diff().dt.total_seconds().median() / 3600.0)
+    steps_h = pd.Series(idx).diff().dt.total_seconds().dropna().to_numpy() / 3600.0
+    dt = float(np.median(steps_h)) if len(steps_h) else float("nan")
+    off = np.abs(steps_h - dt) > 1e-6 if len(steps_h) else np.zeros(0, dtype=bool)
+    if off.any():
+        # One step length is used throughout (W -> kWh, emitter power, generator, storage,
+        # lighting, PV).  Accepted: the clock shifts of a naive local-time index, when they
+        # fall on the daylight-saving transitions of one time zone (_clock_shift_zone):
+        # every row is still one step of data.  Anything else (gaps, duplicated rows,
+        # steps of different length) would be misread.
+        zone = _clock_shift_zone(idx, off, dt)
+        if zone is not None:
+            n_shift = int(off.sum())
+            notes.append(f"time index with {n_shift} clock shift(s) (repeated / skipped hour, "
+                         f"daylight-saving transitions as in {zone}): every row taken as one "
+                         f"{dt:g} h step.")
+        else:
+            raise ValueError(
+                "simulate(): the hourly input must have a uniform time step; found steps from "
+                f"{steps_h.min():g} h to {steps_h.max():g} h. Resample the series to one step "
+                "(e.g. hourly.resample('30min').mean()) before calling simulate()."
+            )
     area = float(bui["building"]["net_floor_area"])
     ahu_active = "ventilation" in bui.get("building_parameters", {}) and any(
         c.get("ventilation_type") == "mechanical_supply" for c in bui["building_parameters"]["ventilation"].get("components", [])
@@ -775,7 +915,14 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
 
     q_h = _series(hourly, "Q_H").clip(lower=0.0) / 1000.0 * dt          # W -> kWh
     q_c = _series(hourly, "Q_C").clip(lower=0.0) / 1000.0 * dt
-    q_w = dhw_demand_kwh(idx, config["dhw"])
+    # DHW need: an hourly column of the input (Q_W_kWh / Q_DHW_kWh, kWh per step) when
+    # given, otherwise the simplified daily profile of dhw_demand_kwh
+    dhw_col = next((c for c in ("Q_W_kWh", "Q_DHW_kWh") if c in hourly.columns), None)
+    if dhw_col is not None:
+        q_w = _series(hourly, dhw_col).clip(lower=0.0)
+        notes.append(f"DHW need from the hourly input column {dhw_col!r}.")
+    else:
+        q_w = dhw_demand_kwh(idx, config["dhw"])
     t_ext = _series(hourly, "T_ext")
     t_op = _series(hourly, "T_op", 20.0)
     peak_h = float(q_h.max() / dt)
@@ -805,13 +952,41 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
 
     hsc_input = copy.deepcopy(hvac)
     hsc_input["gen_outdoor_temp_data"] = _gen_outdoor_df(hsc_input["gen_outdoor_temp_data"])
+    if abs(dt - 1.0) > 1e-9:
+        # sub-hourly (or longer) steps: HeatingSystemCalculator turns the step energy into
+        # emitter power with its operation time (1 h by default), so it is set to the step
+        hsc_input["emission_operation_time"] = dt
+        hsc_input["emission_time_step_hours"] = dt
     heat_ts = pd.DataFrame({"Q_H_kWh": q_h, "T_op": t_op, "T_ext": t_ext, "time_step_hours": dt}, index=idx)
+    # hourly heating supply / return water temperatures (ISO 52032-1 Table 8), if given:
+    # used for the distribution losses instead of the internally computed ones
+    # plus the heating part load / pump mode (Table 10 / Table 8) and the emitter fan
+    # running time t_h_rl (EN 15316-2 / ISO 52031), when given in the hourly input
+    for col in _HEATING_HOURLY_INPUTS:
+        if col in hourly.columns:
+            heat_ts[col] = hourly[col].reindex(idx).to_numpy()
+    # pipe sections whose surrounding temperature is an hourly column (name as a string)
+    for blk in (hvac.get("distribution_15316_3_config") or {}).values():
+        for sec in (blk.get("pipe_sections", []) if isinstance(blk, dict) else []):
+            amb = sec.get("ambient_temperature_C")
+            if isinstance(amb, str) and amb in hourly.columns:
+                heat_ts[amb] = hourly[amb].reindex(idx).to_numpy()
     heat_out = HeatingSystemCalculator(hsc_input).run_timeseries(heat_ts)
 
     q_h_em = _series(heat_out, "QH_em_i_in(kWh)")
     w_em = _series(heat_out, "W_H_em_aux(kWh)")
     q_h_dis = _series(heat_out, "QH_dis_i_in(kWh)")
     w_dis_h = _series(heat_out, "Q_w_dis_i_aux(kWh)")
+    # Heating emitter capacity (EN 15316-2 / ISO 52031 nominal_power_kW): the backup is
+    # already in QH_em_i_in (same network and generator); the unmet part goes to Q_unmet_kWh.
+    q_h_em_unmet = _series(heat_out, "QH_em_unmet(kWh)")
+    q_h_em_back = _series(heat_out, "QH_em_back_out(kWh)")
+    if float(q_h_em_back.sum()) > 0.0:
+        notes.append(f"heating emitter undersized: {float(q_h_em_back.sum()):.1f} kWh covered by the "
+                     "declared backup, supplied through the same distribution and generator.")
+    if float(q_h_em_unmet.sum()) > 0.0:
+        warnings.append(f"heating emitter undersized: {float(q_h_em_unmet.sum()):.1f} kWh of heating need "
+                        "not delivered (nominal_power_kW, no backup declared); counted in Q_unmet_kWh.")
 
     # ============================================================================
     # COOLING + DHW: HeatingSystemCalculator is heating-only. Reuse the SAME
@@ -820,24 +995,59 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
     # ============================================================================
     q_c_em = q_c.copy()
     w_c_em = pd.Series(0.0, index=idx)
-    if hvac.get("emission_calculation_mode") == "en15316-2" and peak_c > 0.05:
+    q_c_em_unmet = pd.Series(0.0, index=idx)
+    q_c_em_back = pd.Series(0.0, index=idx)
+    # any cooling load (no threshold: a small load still has emission losses)
+    if hvac.get("emission_calculation_mode") == "en15316-2" and float(q_c.sum()) > 0.0:
         em_cfg = hvac.get("emission_15316_2_config", {})
         em_side = EmissionSystemCalculator(em_cfg).run_timeseries(
-            pd.DataFrame({"T_ext": t_ext, "T_op": t_op, "Q_H_kWh": 0.0, "Q_C_kWh": q_c, "time_step_hours": dt}, index=idx)
+            _with_hourly(pd.DataFrame({"T_ext": t_ext, "T_op": t_op, "Q_H_kWh": 0.0, "Q_C_kWh": q_c,
+                                       "time_step_hours": dt}, index=idx), hourly, _EMISSION_HOURLY_INPUTS)
         ).timeseries
         q_c_em = em_side["Q_C_em_in_kWh"]
         w_c_em = em_side["W_C_em_aux_kWh"]
+        # Emitter capacity (nominal_power_kW): the part of the need above P_n * t is either
+        # covered by the declared backup (backup_available) or unmet.  The backup is assumed
+        # to be supplied through the same network and generator, so it is added to the
+        # energy sent to the distribution; the unmet part is reported in Q_unmet_kWh.
+        q_c_em_unmet = em_side.get("Q_C_em_unmet_kWh", q_c_em_unmet).fillna(0.0)
+        q_c_em_back = em_side.get("Q_C_em_back_out_kWh", q_c_em_back).fillna(0.0)
+        if float(q_c_em_back.sum()) > 0.0:
+            q_c_em = q_c_em + q_c_em_back
+            notes.append(f"cooling emitter undersized: {float(q_c_em_back.sum()):.1f} kWh covered by the "
+                         "declared backup, supplied through the same distribution and generator.")
+        if float(q_c_em_unmet.sum()) > 0.0:
+            warnings.append(f"cooling emitter undersized: {float(q_c_em_unmet.sum()):.1f} kWh of cooling need "
+                            "not delivered (nominal_power_kW, no backup declared); counted in Q_unmet_kWh.")
 
     q_c_dis, q_w_dis, w_dis_cw = q_c_em.copy(), q_w.copy(), pd.Series(0.0, index=idx)
-    if "distribution_15316_3_config" in hvac and (peak_c > 0.05 or float(q_w.sum()) > 0.5):
+    dcfg_all = hvac.get("distribution_15316_3_config") or {}
+    dhw_blk = dcfg_all.get("dhw") or dcfg_all.get("domestic_hot_water") or {}
+    # a DHW circulation loop not tied to the tapping loses heat (and runs its pump) also
+    # when nothing is drawn: the distribution is then computed even with zero DHW need
+    dhw_loop_running = str(dhw_blk.get("operation_mode", "demand")).lower() != "demand" and any(
+        bool(sec.get("circulating", True)) for sec in dhw_blk.get("pipe_sections", [])
+    )
+    # any cooling / DHW load or a running DHW loop (no threshold: pipe losses and pumps
+    # do not scale with the size of the load)
+    if "distribution_15316_3_config" in hvac and (
+        float(q_c_em.sum()) > 0.0 or float(q_w.sum()) > 0.0 or dhw_loop_running
+    ):
         dcfg = hvac["distribution_15316_3_config"]
-        dist_side = DistributionSystemCalculator(dcfg).run_timeseries(
-            pd.DataFrame({"T_ext": t_ext, "Q_H_kWh": 0.0, "Q_C_kWh": q_c_em, "Q_W_kWh": q_w, "time_step_hours": dt}, index=idx)
-        ).timeseries
+        dist_in = pd.DataFrame({"T_ext": t_ext, "Q_H_kWh": 0.0, "Q_C_kWh": q_c_em, "Q_W_kWh": q_w, "time_step_hours": dt}, index=idx)
+        for col in _DISTRIBUTION_HOURLY_INPUTS:
+            if col in hourly.columns:  # Table 8 / Table 10 hourly inputs, passed through
+                dist_in[col] = hourly[col].reindex(idx).to_numpy()
+        for blk in dcfg_all.values():
+            for sec in (blk.get("pipe_sections", []) if isinstance(blk, dict) else []):
+                amb = sec.get("ambient_temperature_C")
+                if isinstance(amb, str) and amb in hourly.columns:  # named ambient columns
+                    dist_in[amb] = hourly[amb].reindex(idx).to_numpy()
+        dist_side = DistributionSystemCalculator(dcfg).run_timeseries(dist_in).timeseries
         if "cooling" in dcfg:
             q_c_dis = dist_side["Q_C_dis_in_kWh"]
             w_dis_cw = w_dis_cw + dist_side["W_C_dis_aux_kWh"].abs()
-        if "dhw" in dcfg:
+        if "dhw" in dcfg or "domestic_hot_water" in dcfg:
             q_w_dis = dist_side["Q_W_dis_in_kWh"]
             w_dis_cw = w_dis_cw + dist_side["W_W_dis_aux_kWh"].abs()
 
@@ -923,8 +1133,9 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
         dcfg = hvac.get("distribution_15316_3_config", {})
         heat_supply = float(dcfg.get("heating", {}).get("supply_temperature_C", 45.0))
         heat_return = float(dcfg.get("heating", {}).get("return_temperature_C", 35.0))
-        dhw_temp = float(dcfg.get("dhw", {}).get("dhw_temperature_C", 55.0))
-        dhw_return = dhw_temp - float(dcfg.get("dhw", {}).get("dhw_return_deltaT_K", 5.0))
+        dhw_cfg = dcfg.get("dhw") or dcfg.get("domestic_hot_water") or {}
+        dhw_temp = float(dhw_cfg.get("dhw_temperature_C", 55.0))
+        dhw_return = dhw_temp - float(dhw_cfg.get("dhw_return_deltaT_K", 5.0))
         # compute_step takes one operating temperature per hour, but heating and
         # DHW output can be simultaneous and generally differ in magnitude within
         # the same hour. Blend the two design temperatures by each end-use's
@@ -1195,7 +1406,10 @@ def simulate(config: dict[str, Any], hourly: pd.DataFrame | None = None) -> Comp
         "Q_H_em_in_kWh": float(q_h_em.sum()), "Q_C_em_in_kWh": float(q_c_em.sum()), "W_em_aux_kWh": float(w_em.sum()),
         "Q_H_dis_in_kWh": float(q_h_dis.sum()), "Q_C_dis_in_kWh": float(q_c_dis.sum()), "Q_W_dis_in_kWh": float(q_w_dis.sum()), "W_dis_aux_kWh": float(w_dis.sum()),
         "Q_H_gen_demand_kWh": float(q_h_gen.sum()), "Q_C_gen_demand_kWh": float(q_c_gen.sum()), "Q_W_gen_demand_kWh": float(q_w_gen.sum()),
-        "Q_unmet_kWh": unmet_h + unmet_w + (0.0 if opt["fallback_cooling_eer"] else unmet_c),
+        "Q_unmet_kWh": unmet_h + unmet_w + (0.0 if opt["fallback_cooling_eer"] else unmet_c) + float(q_c_em_unmet.sum())
+                       + float(q_h_em_unmet.sum()),
+        "Q_H_em_unmet_kWh": float(q_h_em_unmet.sum()), "Q_H_em_backup_kWh": float(q_h_em_back.sum()),
+        "Q_C_em_unmet_kWh": float(q_c_em_unmet.sum()), "Q_C_em_backup_kWh": float(q_c_em_back.sum()),
         "PE_balance": balance, "PE_delivered_nonren_kWh": float(pe["PE_delivered_nonren_kWh"]), "PE_export_credit_nonren_kWh": float(pe["PE_export_credit_nonren_kWh"]),
         "final_energy_by_carrier_kWh": final_by_carrier,
         "E_grid_import_kWh": grid_import, "E_export_kWh": export_total,
@@ -1368,7 +1582,9 @@ def simulate_emission_only(config: dict[str, Any], emission_inc: str = "recalcul
         "time_step_hours": dt,
     }, index=hourly.index)
 
-    if emission_inc == "recalculate":
+    if not getattr(calc, "requires_recalculated_need", True):
+        pass  # ISO 52031 (method="iso_52031"): Formula (10) uses the need as is, no recalculation
+    elif emission_inc == "recalculate":
         shifted = _shift_setpoints(checked, calc.temperature_increase_K("H"), calc.temperature_increase_K("C"))
         hourly_inc = ISO52016.Temperature_and_Energy_needs_calculation(shifted, **kwargs)[0]
         em_input["Q_H_em_out_inc_kWh"] = hourly_inc["Q_H"].clip(lower=0.0).reindex(hourly.index).to_numpy() / 1000.0 * dt
@@ -1666,9 +1882,18 @@ def simulate_multizone_emission(
         deltas[zn] = (calc.temperature_increase_K("H"), calc.temperature_increase_K("C"))
 
     hourly_inc = None
-    if emission_inc == "recalculate" and any(d != (0.0, 0.0) for d in deltas.values()):
+    # Zones with ISO 52031 (method="iso_52031") use the need as is (Formula 10): in the
+    # recalculation for the EN 15316-2 zones their set points stay unchanged.
+    shift_deltas = {
+        zn: (d if getattr(calcs[zn], "requires_recalculated_need", True) else (0.0, 0.0))
+        for zn, d in deltas.items()
+    }
+    needs_inc = any(getattr(c, "requires_recalculated_need", True) for c in calcs.values())
+    if not needs_inc:
+        pass  # all zones use ISO 52031: no recalculation at the modified set point
+    elif emission_inc == "recalculate" and any(d != (0.0, 0.0) for d in shift_deltas.values()):
         shifted_cfg = dict(config)
-        shifted_cfg["building"] = _shift_zone_setpoints(building, deltas)
+        shifted_cfg["building"] = _shift_zone_setpoints(building, shift_deltas)
         hourly_inc = simulate_multizone(shifted_cfg, include_total=False, **kwargs).hourly
     elif emission_inc == "approximate":
         warnings.warn(
@@ -1703,6 +1928,12 @@ def simulate_multizone_emission(
                 "T_ext": hourly["T_ext"], "T_op": hourly[f"T_op_{zn}"],
                 "Q_H_kWh": q_h, "Q_C_kWh": q_c, "time_step_hours": dt,
             }, index=hourly.index)
+            # emitter fan running time (ISO 52031 formula 17 / EN 15316-2): "<col>_<zone>"
+            # if given, else "<col>" - the same columns as the hydraulic circuit of the zone
+            for col in _EMISSION_HOURLY_INPUTS:
+                src = f"{col}_{zn}" if f"{col}_{zn}" in hourly.columns else col
+                if src in hourly.columns:
+                    em_input[col] = hourly[src].to_numpy()
             if hourly_inc is not None:
                 em_input["Q_H_em_out_inc_kWh"] = q_h_inc.to_numpy()
                 em_input["Q_C_em_out_inc_kWh"] = q_c_inc.to_numpy()
@@ -1737,6 +1968,16 @@ def simulate_multizone_emission(
                 "Q_H_kWh": q_h, "T_op": hourly[f"T_op_{zn}"], "T_ext": hourly["T_ext"],
                 "time_step_hours": dt,
             }, index=hourly.index)
+            # hourly heating distribution / emitter inputs: "<col>_<zone>" if given, else "<col>"
+            for col in _HEATING_HOURLY_INPUTS:
+                src = f"{col}_{zn}" if f"{col}_{zn}" in hourly.columns else col
+                if src in hourly.columns:
+                    df_zn[col] = hourly[src].to_numpy()
+            for blk in (hcfg.get("distribution_15316_3_config") or {}).values():
+                for sec in (blk.get("pipe_sections", []) if isinstance(blk, dict) else []):
+                    amb = sec.get("ambient_temperature_C")
+                    if isinstance(amb, str) and amb in hourly.columns:   # named ambient columns
+                        df_zn[amb] = hourly[amb].to_numpy()
             if zn in calcs:
                 hcfg["emission_calculation_mode"] = "en15316-2"
                 hcfg["emission_15316_2_config"] = copy.deepcopy(emission_by_zone[zn])

@@ -9,7 +9,7 @@ py-modules = []
 
 [project]
 name = "pybuildingenergy"
-version = "2.4.0"
+version = "2.5.0"
 description = "Energy Simulation of building using EN ISO 52000, EN ISO 15316, EN ISO 16798, EN ISO 12831, and more"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.md"]
@@ -40,7 +40,6 @@ dependencies = [
     "scipy>=1.16.2",
     "timezonefinder>=8.1.0",
     "tqdm>=4.67.1",
-    "workalendar>=17.0.0"
 ]
 
 classifiers = [

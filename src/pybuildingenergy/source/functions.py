@@ -12,9 +12,9 @@ from importlib.resources import files
 import pickle
 
 
-# ===== helper: restituisce (weekday, weekend) di 24 valori dal BUI o dai DEFAULT =====
+# ===== helper: returns (weekday, weekend) of 24 values from the BUI or the DEFAULTS =====
 def _get_pair_from_bui_or_default(bui_pair_or_none, default_weekday_24, default_weekend_24, name):
-    """Ritorna due np.array(24): (weekday, weekend). Valida lunghezze e converte in float."""
+    """Return two np.array(24): (weekday, weekend). Checks the lengths and converts to float."""
     if bui_pair_or_none is not None:
         wd = np.asarray(bui_pair_or_none.get("weekday"), dtype=float)
         hd_raw = bui_pair_or_none.get("weekend", bui_pair_or_none.get("holiday"))
@@ -23,17 +23,17 @@ def _get_pair_from_bui_or_default(bui_pair_or_none, default_weekday_24, default_
         wd = np.asarray(default_weekday_24, dtype=float)
         hd = np.asarray(default_weekend_24, dtype=float)
     if wd.shape != (24,) or hd.shape != (24,):
-        raise ValueError(f"{name}: profili devono essere 24 valori (weekday={wd.shape}, weekend/holiday={hd.shape})")
+        raise ValueError(f"{name}: profiles must have 24 values (weekday={wd.shape}, weekend/holiday={hd.shape})")
     return wd, hd
 
 def _get_schedule_pair_for_bt(bt, workdays_map, weekend_map, name):
-    """Estrae (weekday, weekend) dai dizionari di default in base al building_type_class (bt)."""
+    """Extract (weekday, weekend) from the default dictionaries for the building_type_class (bt)."""
     if bt not in workdays_map or bt not in weekend_map:
-        raise KeyError(f"{name}: '{bt}' non presente nei profili di default.")
+        raise KeyError(f"{name}: '{bt}' not in the default profiles.")
     wd = np.asarray(workdays_map[bt], dtype=float)
     hd = np.asarray(weekend_map[bt], dtype=float)
     if wd.shape != (24,) or hd.shape != (24,):
-        raise ValueError(f"{name}: profili default devono avere 24 valori.")
+        raise ValueError(f"{name}: default profiles must have 24 values.")
     return wd, hd
 
 def _nan_to_zero(x):

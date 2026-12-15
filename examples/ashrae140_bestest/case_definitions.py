@@ -63,7 +63,10 @@ ISO 52016-1 engine:
   for sky- and ground-diffuse radiation (isotropic sky, ground reflectance
   0.2 per Section 7.2.1.1.2.5), computed from the normative weather data
   (``effective_window_fw``). The same is done for the 660/670 windows
-  (Tables 7-17 to 7-24).
+  (Tables 7-17 to 7-24). That is ``WINDOW_FW_MODE = "annual"``; the default
+  ``"angular"`` passes Table 7-12 to the engine instead
+  (``solar_transmittance_angular``), which applies it hour by hour to the
+  ISO 52010-1 beam (with circumsolar) and diffuse irradiance of the window.
 * Site (Table A1-1): Denver International Airport, 39.833 N, 104.650 W,
   1650 m, UTC-7. ``weather/USA_CO_Denver.Intl.AP.725650_TMY3.epw`` is
   identical, hour by hour, to the normative ``725650TY.CSV`` (dry-bulb,
@@ -322,6 +325,25 @@ def _wall(name, azimuth_deg, area_m2, layers, construction_class, surface_coeffi
                    surface_coefficients, WALL_HEIGHT_M, area_m2 / WALL_HEIGHT_M, 0.5)
 
 
+# Incidence-angle dependence of the window g-value: "angular" (hourly, from
+# Table 7-12 through the engine's solar_transmittance_angular input) or
+# "annual" (one irradiance-weighted F_w per window, effective_window_fw).
+WINDOW_FW_MODES = ("angular", "annual")
+WINDOW_FW_MODE = "angular"
+
+
+def _window_solar_transmittance(window: dict, azimuth_deg: float) -> dict:
+    if WINDOW_FW_MODE not in WINDOW_FW_MODES:
+        raise ValueError(f"WINDOW_FW_MODE must be one of {WINDOW_FW_MODES}")
+    if WINDOW_FW_MODE == "annual":
+        return {"solar_transmittance_correction_factor": effective_window_fw(window, azimuth_deg)}
+    return {"solar_transmittance_angular": {
+        "incidence_angles_deg": list(range(0, 100, 10)),
+        "g_values": list(window["shgc_angular"]),
+        "g_diffuse": window["shgc_hemis"],
+    }}
+
+
 def _window(name, azimuth_deg, area_m2, window, surface_coefficients):
     surface = {
         "name": name,
@@ -330,7 +352,7 @@ def _window(name, azimuth_deg, area_m2, window, surface_coefficients):
         "area": area_m2,
         "sky_view_factor": 0.5,
         "g_value": window["shgc_n"],
-        "solar_transmittance_correction_factor": effective_window_fw(window, azimuth_deg),
+        **_window_solar_transmittance(window, azimuth_deg),
         "solar_absorptance": 0.0,
         "thermal_capacity": 0.0,
         "orientation": {"azimuth": azimuth_deg, "tilt": 90.0},
@@ -616,7 +638,9 @@ def build_bestest_case(case_number: int, surface_coefficients: str = "ashrae_con
         sp["heating_setpoint"] = -999.0
         sp["heating_setback"] = -999.0
         sp["cooling_setpoint"] = 27.0
-        sp["cooling_setback"] = 27.0
+        # Off-profile hours use the setback: 999 degC keeps cooling off at
+        # night (a 27 degC setback would cool around the clock).
+        sp["cooling_setback"] = 999.0
         bui["building_parameters"]["cooling_profile"] = {
             "weekday": day_cooling, "holiday": day_cooling,
         }

@@ -67,7 +67,7 @@ class Candidate:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Calibrazione multiclima (Berlin/Madrid/Milan) del modello multizone "
+            "Multi-climate calibration (Berlin/Madrid/Milan) of the multizone model "
             "contro reference EnergyPlus."
         )
     )
@@ -80,31 +80,31 @@ def parse_args() -> argparse.Namespace:
         "--search-warmup-hours",
         type=int,
         default=168,
-        help="Warmup per fase di ricerca candidati.",
+        help="Warm-up for the candidate search phase.",
     )
     parser.add_argument(
         "--final-warmup-hours",
         type=int,
         default=744,
-        help="Warmup per run finale del candidato migliore.",
+        help="Warm-up for the final run of the best candidate.",
     )
     parser.add_argument(
         "--summer-months",
         nargs="*",
         type=int,
         default=[6, 7, 8],
-        help="Mesi estivi usati per la calibrazione (default: 6 7 8).",
+        help="Summer months used for the calibration (default: 6 7 8).",
     )
     parser.add_argument(
         "--skip-compare-html",
         action="store_true",
-        help="Salta il run dello script compare_energyplus_multizone_temperatures.py.",
+        help="Skip running the compare_energyplus_multizone_temperatures.py script.",
     )
     parser.add_argument(
         "--limit-candidates",
         type=int,
         default=0,
-        help="Se >0 limita il numero di candidati (debug rapido).",
+        help="If > 0, limits the number of candidates (quick debug).",
     )
     return parser.parse_args()
 
@@ -119,7 +119,7 @@ def _parse_energyplus_datetime(
     if parts.isna().any().any():
         bad = raw[parts.isna().any(axis=1)].head(5).tolist()
         raise ValueError(
-            "Formato Date/Time EnergyPlus non riconosciuto. "
+            "EnergyPlus Date/Time format not recognised. "
             f"Esempi non parseabili: {bad}"
         )
 
@@ -433,7 +433,7 @@ def _evaluate_run_against_energyplus(
     hourly = hourly.loc[hourly.index.notna()].sort_index()
     common_idx = hourly.index.intersection(ep_df.index)
     if len(common_idx) == 0:
-        raise ValueError("Nessun timestamp comune tra multizone ed EnergyPlus.")
+        raise ValueError("No common timestamps between multizone and EnergyPlus.")
 
     hourly = hourly.loc[common_idx]
     ep = ep_df.loc[common_idx]
@@ -467,16 +467,16 @@ def _evaluate_run_against_energyplus(
             zone_summer_mae[f"summer_mae_{mz_zone}_C"] = float("nan")
 
     if not temp_deltas_annual:
-        raise ValueError("Impossibile calcolare metriche temperatura annuali.")
+        raise ValueError("Cannot compute the annual temperature metrics.")
     if not temp_deltas_summer:
-        raise ValueError("Impossibile calcolare metriche temperatura estive.")
+        raise ValueError("Cannot compute the summer temperature metrics.")
 
     d_ann = np.concatenate(temp_deltas_annual)
     d_sum = np.concatenate(temp_deltas_summer)
 
     q_cols = [c for c in hourly.columns if c.startswith("Q_HVAC_")]
     if not q_cols:
-        raise KeyError("Colonne Q_HVAC_* non trovate nel multizone.")
+        raise KeyError("Q_HVAC_* columns not found in the multizone results.")
     q = hourly[q_cols].apply(pd.to_numeric, errors="coerce").fillna(0.0)
     p_heat_w = q.clip(lower=0.0).sum(axis=1)
     p_cool_w = (-q.clip(upper=0.0)).sum(axis=1)

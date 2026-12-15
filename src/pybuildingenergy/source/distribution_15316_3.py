@@ -80,6 +80,23 @@ class DistributionSystemCalculator:
         if self.demand_unit not in {"wh", "kwh"}:
             raise ValueError("demand_unit must be 'Wh' or 'kWh'.")
 
+        # Optional method (default EN 15316-3:2017, unchanged). "iso_52032_1" applies the
+        # ISO 52032-1:2022 DHW rules (distribution_52032_1); heating, cooling and pumps use
+        # the same formulae in both standards.
+        from .distribution_52032_1 import is_iso_52032_1
+
+        method = str(cfg.get("method", "en_15316_3") or "en_15316_3")
+        if is_iso_52032_1(method):
+            self.method = "iso_52032_1"
+        elif method.strip().lower().replace("-", "_").replace(" ", "_") in {
+            "en_15316_3", "en15316_3", "en_15316_3_2017"
+        }:
+            self.method = "en_15316_3"
+        else:
+            raise ValueError(
+                f"distribution method {method!r} not supported; use 'en_15316_3' (default) or 'iso_52032_1'."
+            )
+
         self.services = {
             "H": self._service_options("heating", cfg.get("heating", {})),
             "C": self._service_options("cooling", cfg.get("cooling", {})),
@@ -139,6 +156,9 @@ class DistributionSystemCalculator:
             ),
             "pump_selection_factor": max(float(cfg.get("pump_selection_factor", 1.0)), 0.0),
             "pump_label_power_kW": max(float(cfg.get("pump_label_power_kW", 0.0)), 0.0),
+            # "wet_rotor" (circulator) or "dry_running": Formula (21) / Eq.(26) only for
+            # wet rotor pumps; None keeps the selection on the hydraulic power alone
+            "pump_type": _pump_type(cfg.get("pump_type")),
             "eei": _fraction(cfg.get("eei", 0.23), f"{name}.eei"),
             "hydraulic_correction_factor": max(
                 float(cfg.get("hydraulic_correction_factor", cfg.get("f_corr", 1.0))),
@@ -253,7 +273,8 @@ class DistributionSystemCalculator:
         opts = dict(self.services[service])
         q_out = prepared[f"Q_{service}_dis_out_kWh"].astype(float)
         hours = prepared["hours"].astype(float)
-        op_hours = self._operation_hours(q_out, hours, opts)
+        op_hours = self._operation_hours(
+            q_out, hours, opts, prepared if service == "W" and self.method == "iso_52032_1" else None)
         mean_temp = self._mean_water_temperature(prepared, service, opts)
 
         thermal = self._thermal_losses(prepared, mean_temp, op_hours, hours, service, opts)
@@ -272,7 +293,41 @@ class DistributionSystemCalculator:
         mode_col = f"pump_mode_{service}"
         opts["pump_mode"] = prepared[mode_col] if mode_col in prepared.columns else None
 
-        pump = self._pump_auxiliary(q_out, hours, op_hours, beta, opts, service)
+        if service == "W" and self.method == "iso_52032_1":
+            # ISO 52032-1: the DHW pump is the circulation-loop pump. It runs in the
+            # circulation operation time (operation_mode) at the constant loop flow v_W
+            # (Table 8), not at a part load derived from the tapped energy; without a
+            # circulating section there is no circulation pump.
+            loop = [sec for sec in opts["pipe_sections"] if bool(sec["circulating"])]
+            if not loop:
+                # no circulation loop -> no circulation pump, also in setback/boost mode
+                pump_op_hours = op_hours * 0.0
+                opts["pump_mode"] = None
+                opts["design_flow_m3_h"] = 0.0
+                opts["design_delta_pressure_kPa"] = 0.0
+                opts["max_length_m"] = 0.0
+                opts["additional_pressure_kPa"] = 0.0
+            else:
+                pump_op_hours = op_hours
+                if float(opts["design_flow_m3_h"]) <= _KWH_EPS and float(opts["dhw_return_deltaT_K"]) > _KWH_EPS:
+                    # v_W not given (Table 8 input): loop flow that covers the design heat
+                    # loss of the circulating sections with the drop Delta_theta_W
+                    # (library assumption, stated in the docs).
+                    theta_hot = float(opts["dhw_temperature_C"])
+                    loss_kW = sum(
+                        float(sec["linear_thermal_transmittance_W_mK"])
+                        * (float(sec["length_m"]) + float(sec["equivalent_length_m"]))
+                        * max(theta_hot - float(self._resolve_series(prepared, sec["ambient_temperature_C"]).min()), 0.0)
+                        for sec in loop
+                    ) / 1000.0
+                    opts["design_flow_m3_h"] = loss_kW / (
+                        _WATER_HEAT_CAPACITY_DENSITY_KWH_M3K * float(opts["dhw_return_deltaT_K"])
+                    )
+            if beta_col not in prepared.columns:
+                beta = pd.Series(1.0, index=q_out.index).where(pump_op_hours > _KWH_EPS, 0.0)
+            pump = self._pump_auxiliary(q_out, hours, pump_op_hours, beta, opts, service)
+        else:
+            pump = self._pump_auxiliary(q_out, hours, op_hours, beta, opts, service)
 
         # Eq.(32)-(35) (clause 6.4.7) follow directly from the pump auxiliary
         # energy of clause 6.4.5; the ribbon heater (6.4.6) is not folded into
@@ -327,7 +382,8 @@ class DistributionSystemCalculator:
         return out
 
     def _operation_hours(
-        self, q_out: pd.Series, hours: pd.Series, opts: dict[str, Any]
+        self, q_out: pd.Series, hours: pd.Series, opts: dict[str, Any],
+        prepared: pd.DataFrame | None = None,
     ) -> pd.Series:
         mode = opts["operation_mode"]
         if mode == "continuous":
@@ -335,7 +391,16 @@ class DistributionSystemCalculator:
         if mode.startswith("fixed_fraction:"):
             fraction = _fraction(mode.split(":", 1)[1], "operation fixed fraction")
             return hours * fraction
-        return hours.where(q_out > _KWH_EPS, 0.0)
+        on_demand = hours.where(q_out > _KWH_EPS, 0.0)
+        if prepared is not None:
+            # DHW on demand: with the tapping hours of each step given (t_tap_W_h), the
+            # loop and its pump run only for those hours, not for the whole (long) step
+            from .distribution_52032_1 import DHW_TAPPING_HOURS_COLUMNS, dhw_tapping_hours
+
+            if any(c in prepared.columns for c in DHW_TAPPING_HOURS_COLUMNS):
+                tap = dhw_tapping_hours(prepared, q_out, hours.to_numpy(dtype=float))
+                on_demand = pd.Series(np.minimum(on_demand.to_numpy(dtype=float), tap), index=hours.index)
+        return on_demand
 
     def _mean_water_temperature(
         self, prepared: pd.DataFrame, service: str, opts: dict[str, Any]
@@ -371,6 +436,8 @@ class DistributionSystemCalculator:
         service: str,
         opts: dict[str, Any],
     ) -> dict[str, pd.Series]:
+        if service == "W" and self.method == "iso_52032_1":
+            return self._thermal_losses_dhw_iso_52032_1(prepared, op_hours, hours, opts)
         total = pd.Series(0.0, index=mean_temp.index)
         recoverable = pd.Series(0.0, index=mean_temp.index)
         rib_flagged = pd.Series(0.0, index=mean_temp.index)
@@ -447,6 +514,89 @@ class DistributionSystemCalculator:
             # service's operating-time loss (an approximation when the
             # supply-only pipe length is not singled out).
             "Q_rib_kWh": rib_flagged if any_rib_target else rib_all,
+        }
+
+    def _thermal_losses_dhw_iso_52032_1(
+        self,
+        prepared: pd.DataFrame,
+        op_hours: pd.Series,
+        hours: pd.Series,
+        opts: dict[str, Any],
+    ) -> dict[str, pd.Series]:
+        """ISO 52032-1:2022 6.4.3.3-6.4.3.8 DHW loss (``method="iso_52032_1"``).
+
+        Stubs are pipe sections with ``circulating: false``; the EN 15316-3 stub term
+        (``stub_volume_m3``) does not exist in ISO 52032-1 and is ignored with a warning.
+        """
+
+        import warnings
+
+        from .distribution_52032_1 import DHW_TAPPING_HOURS_COLUMNS, dhw_section_loss, dhw_tapping_hours
+
+        index = hours.index
+        if float(opts["stub_volume_m3"]) > _KWH_EPS:
+            warnings.warn(
+                "ISO 52032-1: stub_volume_m3 (EN 15316-3 Formulae 8-9) is ignored; describe the "
+                "stubs as pipe sections with circulating=false.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        q_out = prepared["Q_W_dis_out_kWh"].astype(float)
+        h_steps = hours.to_numpy(dtype=float)
+        tapping = dhw_tapping_hours(prepared, q_out, h_steps)
+        long_tap = (tapping > 1.0 + 1e-9) & (tapping >= h_steps - 1e-9)
+        if long_tap.any() and not any(c in prepared.columns for c in DHW_TAPPING_HOURS_COLUMNS):
+            warnings.warn(
+                f"ISO 52032-1 DHW: {int(long_tap.sum())} step(s) longer than 1 h with water drawn and "
+                "no tapping hours: the network is taken in operation for the whole step, which "
+                "overstates the loss. Give the tapping hours per step (column t_tap_W_h) or run "
+                "the hourly profile and aggregate its losses.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        hot = _series_from_aliases(
+            prepared, ["theta_W_dis_hot_C", "T_W_supply_C", "dhw_temperature_C"],
+            default=opts["dhw_temperature_C"],
+        ).astype(float).to_numpy()
+        override = (prepared["theta_W_avg_C"].astype(float).to_numpy()
+                    if "theta_W_avg_C" in prepared.columns else None)
+        h_arr = hours.to_numpy(dtype=float)
+        op_arr = op_hours.to_numpy(dtype=float)
+
+        total = np.zeros(len(index))
+        recoverable = np.zeros(len(index))
+        rib_flagged = np.zeros(len(index))
+        rib_all = np.zeros(len(index))
+        any_rib_target = False
+        for section in opts["pipe_sections"]:
+            ambient = self._resolve_series(prepared, section["ambient_temperature_C"]).to_numpy(dtype=float)
+            loss, loss_op, _ = dhw_section_loss(
+                hours=h_arr,
+                tapping=tapping,
+                circulation_op_h=op_arr,
+                theta_hot=hot,
+                delta_theta_w=float(opts["dhw_return_deltaT_K"]),
+                ambient=ambient,
+                psi=float(section["linear_thermal_transmittance_W_mK"]),
+                length_m=float(section["length_m"]) + float(section["equivalent_length_m"]),
+                circulating=bool(section["circulating"]),
+                water_volume_m3=float(section["pipe_volume_m3"]),
+                theta_avg_override=override,
+            )
+            total += loss
+            if bool(section["recoverable"]):
+                recoverable += loss                                    # Formulae (12)-(13)
+            rib_all += loss_op
+            if bool(section["ribbon_target"]):
+                any_rib_target = True
+                rib_flagged += loss_op
+        zero = pd.Series(0.0, index=index)
+        return {
+            "Q_loss_kWh": pd.Series(total, index=index),
+            "Q_loss_recoverable_kWh": pd.Series(recoverable, index=index),
+            "Q_stub_kWh": zero,
+            # Formula (26): ribbon heater = Formula (7) loss of the hot-water pipes
+            "Q_rib_kWh": pd.Series(rib_flagged if any_rib_target else rib_all, index=index),
         }
 
     def _dhw_standby_loss(
@@ -695,7 +845,9 @@ class DistributionSystemCalculator:
             return label_power / p_hydr_kW, None  # Eq.(28): existing installation
 
         p_hydr_W = p_hydr_kW * 1000.0
-        if 1.0 < p_hydr_W < 2500.0:
+        # ISO 52032-1 6.4.5: Formula (21) is for circulation pumps (wet rotor) only; a
+        # dry running pump takes Formula (22) with EEI = 0.25 at any hydraulic power
+        if opts.get("pump_type") != "dry_running" and 1.0 < p_hydr_W < 2500.0:
             # Eq.(26): EU Regulation 622/2012 reference power for wet-running
             # circulation pumps. The formula is evaluated in W (the "17"
             # constant is not scale-invariant); the final x1000 conversion to
@@ -708,6 +860,47 @@ class DistributionSystemCalculator:
         b = float(opts["pump_selection_factor"])
         f_e = (1.25 + (0.2 / p_hydr_kW) ** 0.5) * b
         return float(f_e), 0.25
+
+    def quality_control_report(self, result: DistributionSimulationResult) -> pd.DataFrame:
+        """Clause 7 report (EN 15316-3 / ISO 52032-1), one row per configured service.
+
+        Physical pipe lengths per section (L_V, L_S, L_A from the section labels ``section``
+        or ``name``; unlabelled sections in L_other) and the total equivalent length L_equi
+        of fittings (used with L in Formula 7, not a pipe length), thermal loss Q_dis,ls, auxiliary energy
+        W_dis, expenditure factor epsilon_dis and mean part load beta_dis (weighted with the
+        operation time), hydraulic balancing (f_HB from ``hydraulic_correction_factor``:
+        1.00 balanced, 1.15 not balanced, Table B.15; ``hydraulically_balanced`` if given).
+        """
+
+        rows = []
+        summary = result.summary
+        names = {"H": "heating", "C": "cooling", "W": "dhw"}
+        for p, name in names.items():
+            opts = self.services[p]
+            raw = self.input_data.get(name, self.input_data.get("domestic_hot_water", {}) if p == "W" else {}) or {}
+            if not opts["pipe_sections"] and not raw:
+                continue
+            # physical pipe lengths per section (clause 7); the equivalent lengths of
+            # valves, hangers ... (used together with L in Formula 7) are reported apart
+            lengths = {"L_V_m": 0.0, "L_S_m": 0.0, "L_A_m": 0.0, "L_other_m": 0.0, "L_equi_m": 0.0}
+            for sec in opts["pipe_sections"]:
+                key = f"L_{sec['section'].upper()}_m" if sec["section"].upper() in {"V", "S", "A"} else "L_other_m"
+                lengths[key] += float(sec["length_m"])
+                lengths["L_equi_m"] += float(sec["equivalent_length_m"])
+            f_hb = float(opts["hydraulic_correction_factor"])
+            balanced = raw.get("hydraulically_balanced")
+            rows.append({
+                "service": name,
+                "method": self.method,
+                **lengths,
+                "Q_dis_ls_kWh": summary.get(f"Q{p}_dis_ls_kWh", 0.0),
+                "W_dis_aux_kWh": summary.get(f"W{p}_dis_aux_kWh", 0.0),
+                "epsilon_dis_mean": summary.get(f"epsilon_{p}_dis_mean", 0.0),
+                "beta_dis_mean": summary.get(f"beta_{p}_dis_mean", 0.0),
+                "f_HCW_corr": f_hb,
+                "hydraulically_balanced": bool(balanced) if balanced is not None else f_hb <= 1.0 + 1e-9,
+            })
+        return pd.DataFrame(rows)
 
     def _time_step_hours(self, df: pd.DataFrame) -> pd.Series:
         step = _series_from_aliases(df, ["time_step_hours", "dt_h"], default=np.nan)
@@ -775,18 +968,18 @@ class DistributionSystemCalculator:
 
 def _section_options(data: dict[str, Any]) -> dict[str, Any]:
     cfg = dict(data or {})
+    psi = cfg.get("linear_thermal_transmittance_W_mK", cfg.get("psi_W_mK"))
+    if psi is None:
+        # Formulae (3)-(6) (EN 15316-3 = ISO 52032-1) from the pipe geometry, if given
+        from .distribution_52032_1 import psi_from_section
+
+        psi = psi_from_section(cfg)
     return {
+        # section label (V, S, A ...) for the clause 7 report; no effect on the results
+        "section": str(cfg.get("section", cfg.get("name", ""))),
         "length_m": max(float(cfg.get("length_m", 0.0)), 0.0),
         "equivalent_length_m": max(float(cfg.get("equivalent_length_m", 0.0)), 0.0),
-        "linear_thermal_transmittance_W_mK": max(
-            float(
-                cfg.get(
-                    "linear_thermal_transmittance_W_mK",
-                    cfg.get("psi_W_mK", 0.0),
-                )
-            ),
-            0.0,
-        ),
+        "linear_thermal_transmittance_W_mK": max(float(psi or 0.0), 0.0),
         # A number is a constant ambient temperature; a string names a column
         # in the input timeseries, for EN 15316-3 Table 10's "Varying: YES"
         # ambient temperatures (e.g. different value in/out of heating season).
@@ -829,6 +1022,15 @@ def _positive_float(value: Any, name: str) -> float:
     if value <= 0:
         raise ValueError(f"{name} must be positive.")
     return value
+
+
+def _pump_type(value: Any) -> str | None:
+    if value is None:
+        return None
+    v = str(value).strip().lower().replace("-", "_").replace(" ", "_")
+    if v not in {"wet_rotor", "dry_running"}:
+        raise ValueError(f"pump_type must be 'wet_rotor' or 'dry_running', got {value!r}")
+    return v
 
 
 def _fraction(value: Any, name: str) -> float:

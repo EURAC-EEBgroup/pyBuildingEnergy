@@ -38,20 +38,20 @@ from pybuildingenergy.source.functions import plot_sankey_building  # noqa: E402
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Crea Sankey e bilancio input/output da output CSV EnergyPlus "
+            "Build a Sankey diagram and an input/output balance from the EnergyPlus output CSV "
             "(two_zone_ideal_24_2_fixedout.csv)."
         )
     )
     parser.add_argument(
         "--energyplus-csv",
         default=str(SCRIPT_DIR / "two_zone_ideal_24_2_fixedout.csv"),
-        help="Percorso CSV output EnergyPlus.",
+        help="Path of the EnergyPlus output CSV.",
     )
     parser.add_argument(
         "--year",
         type=int,
         default=2020,
-        help="Anno base per parsing Date/Time EnergyPlus.",
+        help="Base year for parsing the EnergyPlus Date/Time.",
     )
     parser.add_argument(
         "--out-dir",
@@ -232,7 +232,7 @@ def main() -> None:
 
     df = pd.read_csv(ep_csv)
     if "Date/Time" not in df.columns:
-        raise KeyError("Nel CSV EnergyPlus manca la colonna 'Date/Time'.")
+        raise KeyError("The EnergyPlus CSV has no 'Date/Time' column.")
 
     df.index = parse_energyplus_datetime(df["Date/Time"], year=args.year)
     df = df.loc[~df.index.duplicated(keep="first")].sort_index()
