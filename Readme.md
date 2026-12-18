@@ -36,7 +36,10 @@ Check our **new documentation** in GitHub Pages: [pybuildingenergy docs](https:/
 ## Find Us
 Where to find our works:
 - [pysimhub](https://pysimhub.io/) .
-- [relife project](https://relife.test.ctic.es/) - Under development
+- [Relife project](https://relife.test.ctic.es/)
+- [Moderate project](https://moderate-project.eu/)
+- [Integrates project](https://www.integratesproject.eu/)
+- [Breeze project](https://www.breeze-life.eu/)
 ...
 
 ## Features
