@@ -138,14 +138,25 @@ def test_multizone_window_matrix_uses_the_same_closed_link_on_both_rows():
         assert matrix[2, 1] == pytest.approx(expected)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Legacy Q_storage sums areal capacities as if each surface were 1 m²")
-def test_sensible_storage_output_should_match_total_capacity_times_temperature_change():
+@pytest.mark.parametrize("control_mode", ["standard", "ahu_causal"])
+def test_sensible_storage_output_should_match_total_capacity_times_temperature_change(control_mode):
     building = _legacy_building([])
-    building["building_surface"][0].update(area=18, thermal_capacity=140_000)
-    result, trace, *_ = run_probe(building)
+    wall = building["building_surface"][0]
+    wall.update(area=18, thermal_capacity=140_000, construction_class="class_i")
+    building["building_surface"].extend([
+        dict(wall, name="second wall", area=7, thermal_capacity=80_000, orientation={"azimuth": 90, "tilt": 90}),
+        dict(wall, name="lumped partition", area=9, thermal_capacity=50_000, boundary="ADIABATIC"),
+    ])
+    result, trace, temperatures, nodes = run_probe(building, control_mode=control_mode)
     assert trace.whole_network_residual_W.abs().max() < 1e-8
     assert trace.fabric_storage_W.abs().max() > 10
     np.testing.assert_allclose(result.Q_storage, trace.physical_storage_W, rtol=0, atol=1e-8)
+    first, second = nodes.loc[nodes.side == "inside", "node"]
+    previous = temperatures.shift().fillna(20.0)
+    delta = temperatures - previous
+    c_air = 100 * 10_000 + 9 * 50_000
+    expected = (delta.air * c_air + delta[first] * 18 * 140_000 + delta[second] * 7 * 80_000) / 3600
+    np.testing.assert_allclose(result.Q_storage, expected, rtol=0, atol=1e-8)
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="Legacy ISO 13370 helper hardcodes 5.3 m² K/W rather than reading the slab")

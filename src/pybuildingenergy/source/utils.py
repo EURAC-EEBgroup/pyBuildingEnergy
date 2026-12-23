@@ -9276,7 +9276,8 @@ class ISO52016:
                 continue
             for Pli in range(n_nodes):
                 ri_state = 1 + nodes.PlnSum[Eli] + Pli
-                C_state[ri_state] = float(kappa_pli_eli[Pli, Eli])
+                # Surface equations are per m². This reporting vector is in J/K.
+                C_state[ri_state] = float(kappa_pli_eli[Pli, Eli] * area_elements[Eli])
 
         # Previous state for storage (degC): initialized ONCE
         Theta_prev_state = np.full(nodes.Rn, 20.0, dtype=float)
@@ -10867,7 +10868,8 @@ class ISO52016:
                 continue
             for Pli in range(n_nodes):
                 ri_state = 1 + nodes.PlnSum[Eli] + Pli
-                C_state[ri_state] = float(kappa_pli_eli[Pli, Eli])
+                # Surface equations are per m². This reporting vector is in J/K.
+                C_state[ri_state] = float(kappa_pli_eli[Pli, Eli] * area_elements[Eli])
 
         # Previous state for storage (degC): initialized ONCE
         Theta_prev_state = np.full(nodes.Rn, 20.0, dtype=float)
