@@ -305,6 +305,8 @@ class temp_ground:
     Theta_gr_ve: np.array
     thermal_bridge_heat: float
     ground_contact_area: float = 0.0
+    soil_conductivity_W_mK: float = 2.0
+    steady_u_W_m2K: float | None = None
 
 
 @dataclass
@@ -2151,6 +2153,39 @@ def _apply_surface_heat_transfer_defaults(surface: dict) -> None:
     for key in _HEAT_TRANSFER_COEFFICIENT_KEYS:
         if surface.get(key, None) is None:
             surface[key] = defaults[key]
+
+
+def _uniform_slab_resistances(building_object):
+    """Material and air-to-slab resistances for a homogeneous ground floor.
+
+    The ISO 52016 ground-surface U input ends at the outside of the slab.
+    It includes the inside film but excludes the outside film and soil.
+    """
+    resistances = []
+    for surface in building_object.get("building_surface", []):
+        if _surface_is_adiabatic(surface) or surface.get("type") == "transparent":
+            continue
+        legacy_ground = not _surface_iso_type(surface) and _legacy_svf_zero_implies_ground_contact(surface)
+        if not (_surface_is_ground_contact(surface) or legacy_ground):
+            continue
+        u_value = surface.get("u_value")
+        if u_value is None:
+            return None
+        u_value = float(u_value)
+        ground_surface = dict(surface, ISO52016_type_string="GR")
+        _apply_surface_heat_transfer_defaults(ground_surface)
+        h_inside = (ground_surface["convective_heat_transfer_coefficient_internal"]
+                    + ground_surface["radiative_heat_transfer_coefficient_internal"])
+        if not np.isfinite(u_value) or u_value <= 0:
+            raise ValueError(f"Ground surface {surface.get('name', '')!r} requires a positive construction U-value")
+        r_air_to_slab = 1.0 / u_value
+        r_material = r_air_to_slab - (1.0 / h_inside if h_inside > 0 else 0.0)
+        if r_material <= 0:
+            raise ValueError(f"Ground surface {surface.get('name', '')!r} has no positive slab material resistance")
+        resistances.append((r_material, r_air_to_slab))
+    if not resistances or not np.allclose(resistances, resistances[0], rtol=1e-8, atol=1e-10):
+        return None
+    return resistances[0]
 
 
 def _partition_side_b_coefficients(surface: dict) -> tuple:
@@ -4433,14 +4468,15 @@ class ISO52016:
 
     @classmethod
     def Temp_calculation_of_ground(
-        cls, building_object, lambda_gr=2.0, R_si=0.17, R_se=0.04, psi_k=0.05, **kwargs
+        cls, building_object, lambda_gr=None, R_si=0.17, R_se=0.04, psi_k=0.05, **kwargs
     ) -> temp_ground:
         """
         Virtual ground temperature calculation of ground according to ISO 13370-1:2017
         for salb-on-ground (sog) floor
 
         :param building_object: Building object create according to the method ``Building``or ``Buildings_from_dictionary``.
-        :param lambda_gr: hermal conductivity of ground [W/(m K)]. Default=2
+        :param lambda_gr: Ground conductivity [W/(m K)]. Defaults to
+            ``building_parameters.construction.soil_conductivity_W_mK`` or 2.0.
         :param R_se: external surface resistance (for ground floor calculation). Default 0.04
         :param R_si: internal surface resistance (for ground floor calculation). Default 0.17
         :param psi_k: linear thermal transmittance associated with wall/floor junction [W/(m K)]. Default 0.05
@@ -4455,7 +4491,8 @@ class ISO52016:
             * slab_on_ground_area: area of the building in contact with the ground
             * perimeter: perimeter of the building [m]
             * wall_thickness: thickness of the wall [m]
-            * thermal_resistance_floor: resitance of the floor [m2K/W]
+            * ground surface ``u_value``: air-to-slab transmittance, including the
+              inside film and excluding the outside film and ground resistance
             * thermal_bridge_heat: Thermal bridges heat transfer coefficient - sum of thermal bridges (clause 6.6.5.3)
             * coldest_month: coldest month, if not provided automatically selected according to the hemisphere
 
@@ -4499,6 +4536,12 @@ class ISO52016:
 
         # ============================
         #
+        if lambda_gr is None:
+            construction = building_object["building_parameters"].get("construction", {})
+            lambda_gr = construction.get("soil_conductivity_W_mK", 2.0)
+        lambda_gr = float(lambda_gr)
+        if not np.isfinite(lambda_gr) or lambda_gr <= 0:
+            raise ValueError("Soil conductivity must be finite and positive [W/(m K)]")
         R_gr = 0.5 / lambda_gr  # thermal resistance of 0.5 m of ground [m2 K/W]
 
         ground_temperature_model = _resolve_ground_temperature_model(
@@ -4603,11 +4646,19 @@ class ISO52016:
             2. External Temperature [degC]
         """
         wall_thickness = _wall_thickness_for_ground_m(building_object)
-        thermal_resistance_floor = 5.3
-        # building_object.thermal_resistance_floor = 5.3  # Floor construction thermal resistance (excluding effect of ground) [m2 K/W]
+        slab = _uniform_slab_resistances(building_object)
+        if slab is None:
+            # Preserve the historical fallback for missing slab data and mixed
+            # constructions, for which there is no per-floor ground geometry.
+            r_air_to_slab = R_si + 5.3
+            r_for_equivalent_thickness = 5.3 + R_se
+        else:
+            r_material, r_air_to_slab = slab
+            r_for_equivalent_thickness = R_si + r_material + R_se
 
-        # The thermal transmittance depends on the characteristic dimension of the floor, B' [see 8.1 and Equation (2)], and the total equivalent thickness, dt (see 8.2), defined by Equation (3):
-        equivalent_ground_thickness = wall_thickness + lambda_gr * (thermal_resistance_floor + R_se)  # [m]
+        # ISO 13370 §7.1, equations (3)–(5). The conventional films used for
+        # the geometry calculation are separate from the RC films in F.1.
+        equivalent_ground_thickness = wall_thickness + lambda_gr * r_for_equivalent_thickness
 
         if (
             equivalent_ground_thickness < characteristic_floor_dimension
@@ -4621,14 +4672,21 @@ class ISO52016:
         else:  # well-insulated floors
             U_sog = lambda_gr / (0.457 * characteristic_floor_dimension + equivalent_ground_thickness)
 
-        # calcualtion of thermal resistance of virtual layer
-        R_gr_ve_raw = 1 / U_sog - R_si - thermal_resistance_floor - R_gr
-        # Keep the virtual-ground resistance physically valid; negative/zero values
-        # cause non-physical ground coupling and unstable/biased energy needs.
+        # Annex F.1: subtract the series resistance already in the RC network.
+        R_gr_ve_raw = 1 / U_sog - r_air_to_slab - R_gr
+        steady_u = None
         if (not np.isfinite(R_gr_ve_raw)) or (R_gr_ve_raw <= 0.0):
+            if slab is not None:
+                warnings.warn(
+                    "Ground geometry cannot be represented by the fixed 0.5 m soil layer and a positive virtual "
+                    "resistance. The fallback boundary does not reproduce the ISO 13370 steady U.",
+                    RuntimeWarning, stacklevel=2,
+                )
             R_gr_ve = max(R_gr, 0.05)
         else:
             R_gr_ve = float(R_gr_ve_raw)
+            if slab is not None:
+                steady_u = float(U_sog)
 
         # Overall transmission coefficient of all thermal bridges [W/K].
         thermal_bridge_heat = _thermal_bridge_heat_transfer_coefficient(
@@ -4702,6 +4760,8 @@ class ISO52016:
             Theta_gr_ve=Theta_gr_ve,
             thermal_bridge_heat=thermal_bridge_heat,
             ground_contact_area=float(sog_area),
+            soil_conductivity_W_mK=lambda_gr,
+            steady_u_W_m2K=steady_u,
         )
 
     @classmethod
@@ -5696,7 +5756,19 @@ class ISO52016:
         # ------------------------
         # 4) Coefficients (ISO52016)
         # ------------------------
-        h_pli_eli = cls().Conductance_node_of_element(building_object).h_pli_eli
+        has_ground = any(surf["ISO52016_type_string"] == "GR" for surf in surfaces)
+        t_Th = (
+            cls().Temp_calculation_of_ground(
+                building_object,
+                path_weather_file=path_weather_file,
+                weather_source=weather_source,
+            )
+            if has_ground
+            else None
+        )
+        h_pli_eli = cls().Conductance_node_of_element(
+            building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
+        ).h_pli_eli
         kappa_pli_eli = cls().Areal_heat_capacity_of_element(building_object).kappa_pli_eli
         a_sol_pli_eli = cls().Solar_absorption_of_element(building_object).a_sol_pli_eli
 
@@ -5749,16 +5821,6 @@ class ISO52016:
         # ------------------------
         # 7) Ground virtual temperature (optional)
         # ------------------------
-        has_ground = any(surf["ISO52016_type_string"] == "GR" for surf in surfaces)
-        t_Th = (
-            cls().Temp_calculation_of_ground(
-                building_object,
-                path_weather_file=path_weather_file,
-                weather_source=weather_source,
-            )
-            if has_ground
-            else None
-        )
         ground_links, zone_h_ground = _build_multizone_ground_flux_links(
             surfaces=surfaces,
             nodes=nodes,
@@ -7888,7 +7950,19 @@ class ISO52016:
         nodes.PlnSum = PlnSum
         nodes.Rn = int(PlnSum[-1] + int(nodes.Pln[-1]) + 1)
 
-        h_pli_eli = cls().Conductance_node_of_element(building_object).h_pli_eli
+        has_ground = any(surf["ISO52016_type_string"] == "GR" for surf in surfaces)
+        t_Th = (
+            cls().Temp_calculation_of_ground(
+                building_object,
+                path_weather_file=path_weather_file,
+                weather_source=weather_source,
+            )
+            if has_ground
+            else None
+        )
+        h_pli_eli = cls().Conductance_node_of_element(
+            building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
+        ).h_pli_eli
         kappa_pli_eli = cls().Areal_heat_capacity_of_element(building_object).kappa_pli_eli
         a_sol_pli_eli = cls().Solar_absorption_of_element(building_object).a_sol_pli_eli
 
@@ -7925,16 +7999,6 @@ class ISO52016:
                 return int(ts.month) - 1
             return 0
 
-        has_ground = any(surf["ISO52016_type_string"] == "GR" for surf in surfaces)
-        t_Th = (
-            cls().Temp_calculation_of_ground(
-                building_object,
-                path_weather_file=path_weather_file,
-                weather_source=weather_source,
-            )
-            if has_ground
-            else None
-        )
 
         def assemble(theta_prev: np.ndarray, tstep: int, t_air_vec: np.ndarray):
             A = np.zeros((Ntot, Ntot), dtype=float)
@@ -9136,7 +9200,9 @@ class ISO52016:
             #
             pbar.set_postfix({"Info": f"Calculating ground temperature"})
             pbar.update(1)
-            h_pli_eli = (ISO52016().Conductance_node_of_element(building_object).h_pli_eli)
+            h_pli_eli = ISO52016().Conductance_node_of_element(
+                building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
+            ).h_pli_eli
 
             pbar.set_postfix({"Info": f"Calculating conductance of elements"})
             pbar.update(1)
@@ -10726,7 +10792,9 @@ class ISO52016:
             #
             pbar.set_postfix({"Info": f"Calculating ground temperature"})
             pbar.update(1)
-            h_pli_eli = (ISO52016().Conductance_node_of_element(building_object).h_pli_eli)
+            h_pli_eli = ISO52016().Conductance_node_of_element(
+                building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
+            ).h_pli_eli
 
             pbar.set_postfix({"Info": f"Calculating conductance of elements"})
             pbar.update(1)

@@ -159,7 +159,6 @@ def test_sensible_storage_output_should_match_total_capacity_times_temperature_c
     np.testing.assert_allclose(result.Q_storage, expected, rtol=0, atol=1e-8)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Legacy ISO 13370 helper hardcodes 5.3 m² K/W rather than reading the slab")
 def test_ground_boundary_should_respond_to_slab_resistance():
     original = _legacy_building([])
     original["building_surface"][0].update(boundary="GROUND", u_value=1.2)
@@ -169,6 +168,69 @@ def test_ground_boundary_should_respond_to_slab_resistance():
         a = ISO52016.Temp_calculation_of_ground(original, weather_source="epw", psi_k=0)
         b = ISO52016.Temp_calculation_of_ground(insulated, weather_source="epw", psi_k=0)
     assert a.R_gr_ve != pytest.approx(b.R_gr_ve)
+    assert a.steady_u_W_m2K > b.steady_u_W_m2K
+
+
+def slab_case(material_r, area, perimeter, conductivity):
+    building = _legacy_building([])
+    building["building"]["exposed_perimeter"] = perimeter
+    building["building"]["wall_thickness"] = 0.265
+    building["building_parameters"]["construction"] = {"soil_conductivity_W_mK": conductivity}
+    slab = building["building_surface"][0]
+    slab.update(boundary="GROUND", ISO52016_type_string="GR", area=area,
+                orientation={"azimuth": 0, "tilt": 180}, u_value=1 / (material_r + 1 / 5.83))
+    return building
+
+
+@pytest.mark.parametrize("material_r,area,perimeter,conductivity", [
+    (0.10, 62.0, 32.0, 2.0),     # uninsulated
+    (0.614965989, 62.0, 32.0, 2.0),  # Rome nominal footprint
+    (0.614965989, 62.69, 32.0, 2.0),  # Rome active area
+    (1.35, 100.0, 40.0, 2.0),    # moderately insulated
+    (3.85, 100.0, 40.0, 2.0),    # insulation retrofit
+    (8.0, 100.0, 40.0, 2.0),     # highly insulated
+    (1.35, 165.0, 72.0, 1.1),
+    (1.35, 165.0, 72.0, 2.7),
+])
+def test_slab_series_recovers_iso13370_steady_transmittance(material_r, area, perimeter, conductivity):
+    building = slab_case(material_r, area, perimeter, conductivity)
+    with _patched_weather(n=8, t_out=-2):
+        boundary = ISO52016.Temp_calculation_of_ground(building, weather_source="epw", psi_k=0)
+    links = ISO52016.Conductance_node_of_element(building, lambda_gr=boundary.soil_conductivity_W_mK).h_pli_eli[:, 0]
+    width = 2 * area / perimeter
+    thickness = 0.265 + conductivity * (0.17 + material_r + 0.04)
+    if thickness < width:
+        expected = 2 * conductivity / (np.pi * width + thickness) * np.log1p(np.pi * width / thickness)
+    else:
+        expected = conductivity / (0.457 * width + thickness)
+    r_soil = 0.5 / conductivity
+    assert boundary.ground_contact_area == pytest.approx(area)
+    assert sum(1 / links) == pytest.approx(material_r + r_soil)
+    assert boundary.steady_u_W_m2K == pytest.approx(expected)
+    assert 1 / (1 / 5.83 + sum(1 / links) + boundary.R_gr_ve) == pytest.approx(expected)
+    if material_r == 0.614965989 and area == 62.0:
+        assert boundary.steady_u_W_m2K == pytest.approx(0.567, abs=0.0005)
+
+
+@pytest.mark.parametrize("control_mode", ["standard", "ahu_causal"])
+def test_slab_solver_uses_the_same_soil_conductivity_as_the_ground_helper(control_mode):
+    building = slab_case(0.615, 62.69, 32, 1.4)
+    matrices = []
+    solve = np.linalg.solve
+
+    def observe(matrix, rhs):
+        if matrix.shape == (6, 6):
+            matrices.append(matrix.copy())
+        return solve(matrix, rhs)
+
+    with patch.object(np.linalg, "solve", new=observe):
+        _, trace, _, nodes = run_probe(building, control_mode=control_mode)
+    assert matrices
+    for matrix in matrices:
+        assert matrix[1, 2] == pytest.approx(-2 / (0.5 / 1.4))
+        assert matrix[2, 1] == pytest.approx(matrix[1, 2])
+    assert nodes.loc[nodes.local_node == 2, "capacity_J_K"].iloc[0] == pytest.approx(62.69 * 1_000_000)
+    assert trace.whole_network_residual_W.abs().max() < 1e-8
 
 
 @pytest.mark.parametrize("tilt, sky_view", [(0, 1.0), (90, 0.5), (180, 0.0)])
