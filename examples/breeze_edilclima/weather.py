@@ -44,7 +44,7 @@ def compare_climate(connection, weather, metadata):
     comparison["SPA_solar_elevation_deg"] = solar["elevation"].to_numpy()
     comparison["SPA_solar_azimuth_deg"] = solar["azimuth"].to_numpy()
     projected_beam = weather["Gb(n)"] * np.clip(np.sin(np.deg2rad(comparison["SPA_solar_elevation_deg"])), 0, 1)
-    comparison["PVGIS_DNI_times_sin_SPA_elevation"] = projected_beam.to_numpy()
+    comparison = comparison.assign(PVGIS_DNI_times_sin_SPA_elevation=projected_beam.to_numpy())
     deltas = {"air_temperature_C": climate["TEMP"] - weather["T2m"], "relative_humidity_pct": climate["UREL"] - weather["RH"],
               "wind_speed_m_s": climate["VELV"] - weather["WS10m"], "diffuse_horizontal_W_m2": climate["RDIF"] - weather["Gd(h)"],
               "global_horizontal_W_m2": comparison["EC_GHI"] - weather["G(h)"],

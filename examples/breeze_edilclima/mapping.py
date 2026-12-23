@@ -92,7 +92,7 @@ def map_surfaces(model, provenance):
                        "m²", surface["area"], "m²", f"{prefix}.area",
                        "CAD opening area" if is_opening else "subtract the apertures joined to this parent", "derived")
         provenance.add("geometry", "surface orientation", table, "Azimuth; Inclinazione", row["id"],
-                       {"azimuth_south_zero": (row["azimuth_north_deg"] - 180 + 180) % 360 - 180,
+                       {"azimuth_south_zero": row["azimuth_ec700_deg"],
                         "tilt": tilt, "parent": row.get("parent_id")}, "deg", surface["orientation"], "deg",
                        f"{prefix}.orientation", "inherit parent for openings; convert south-zero to north-zero", "derived")
         provenance.add("geometry", "boundary", table, "IDStr -> TipoTrasm", row["id"], row["boundary"], "", boundary,
@@ -101,21 +101,25 @@ def map_surfaces(model, provenance):
 
         if is_opening:
             material = model["opening_constructions"][key]
-            glazing = material["FattCL_E"]
-            surface.update(u_value=material["Uw"], g_value=material["FattGLN_E"], frame_area_fraction=1 - glazing,
+            frame = model["report_openings"][material["Descr"]]
+            if not np.isclose(frame["area_m2"], surface["area"], atol=0.005):
+                raise ValueError(f"CAD opening area and report type area differ for {name}")
+            frame_fraction = frame["frame_area_m2"] / frame["area_m2"]
+            surface.update(u_value=material["Uw"], g_value=material["FattGLN_E"], frame_area_fraction=frame_fraction,
                            solar_transmittance_correction_factor=0.90, width=row["width_m"], height=row["height_m"],
                            thermal_capacity=0.0, shading=False)
             windows[name] = opening_schedule(model, row, rooms[row["room_id"]], material)
             shutter = shutter_u_state(windows[name], surface["u_value"], surface["g_value"])
             if shutter is not None:
                 surface["movable_shading"] = shutter
-            for source_field, target in (("Uw", "u_value"), ("FattGLN_E", "g_value"), ("FattCL_E", "frame_area_fraction")):
-                is_frame = source_field == "FattCL_E"
+            for source_field, target in (("Uw", "u_value"), ("FattGLN_E", "g_value")):
                 unit = "W/(m² K)" if source_field == "Uw" else "1"
                 provenance.add("thermal", target, "1-StrTrasp", source_field, key, material[source_field], unit,
-                               surface[target], unit, f"{prefix}.{target}", "1 - glazing fraction" if is_frame else "identity",
-                               "inferred" if is_frame else "directly extracted",
-                               "Zero glazing for the Portone; actual frame table geometry is retained separately." if is_frame else "")
+                               surface[target], unit, f"{prefix}.{target}")
+            provenance.add("geometry", "frame area fraction", "window technical properties", "Area telaio Af; Area totale Aw",
+                           frame["code"], [frame["frame_area_m2"], frame["area_m2"]], "m²", frame_fraction, "1",
+                           f"{prefix}.frame_area_fraction", "frame area / opening area", "derived",
+                           "Report areas take precedence over conflicting frame geometry in the database.", source=model["report_source"])
             provenance.add("solar", "orthogonal-to-effective solar transmission", "1-StrTrasp", "FattGLN_E", key,
                            material["FattGLN_E"], "1", 0.90, "1", f"{prefix}.solar_transmittance_correction_factor",
                            "ISO library's explicit default angle correction", "assumed", "EC700 incidence treatment unavailable")
@@ -190,7 +194,8 @@ def map_building(model, metadata, source_name):
     lighting = expand_week(profiles["lighting_sensible"], index)
     airflows = [r["CalcOraQve0"] for r in model["rooms"]]
     volume = zone["VolumeNetto"]
-    if not all(r["CalcOraVentilazioneDatiNoti"] and np.isclose(r["CalcOraN"], 0.2) for r in model["rooms"]):
+    if not all(r["CalcOraVentilazioneDatiNoti"] and not r["CalcOraEditN_min"] and not r["CalcOraEditQve0_min"]
+               for r in model["rooms"]):
         raise ValueError("Room ventilation needs a case-specific mapping")
     surfaces, windows = map_surfaces(model, provenance)
     slab = next(s for s in surfaces if s["boundary"] == "GROUND")
@@ -239,16 +244,33 @@ def map_building(model, metadata, source_name):
         provenance.add("operation", target, "3-ZoneRisc-CodizioniCalcoloOrario", field, "zone 2; TipoDato 0",
                        settings[field], unit, settings[field], unit, target, limitation=
                        "EditPotRiscDisp is false; stored effective limit corroborated by the circuit and hourly peak." if field == "PotRiscDisp" else "")
+    for key, construction in model["opaque_constructions"].items():
+        for layer in construction["layers"]:
+            for field, original_unit, target, unit, multiplier, transformation in (
+                ("Spessore", "mm", "thickness_m", "m", 1000, "divide by 1000"),
+                ("Conduttivita", "W/(m K)", "conductivity_W_mK", "W/(m K)", 1, "identity"),
+                ("MassaVol", "kg/m³", "density_kg_m3", "kg/m³", 1, "identity"),
+                ("CapacitaTerm", "kJ/(kg K)", "specific_heat_J_kgK", "J/(kg K)", 0.001, "multiply by 1000"),
+            ):
+                provenance.add("materials", target, "1-StrStrati", field, layer["id"], layer[target] * multiplier,
+                               original_unit, layer[target], unit, f"building_description.opaque_constructions.{key}.layers",
+                               transformation, "derived" if multiplier != 1 else "directly extracted",
+                               "The single-zone RC input takes effective U and areal capacity; layer properties are retained upstream.")
+        for field in ("ResSupInt_E", "ResSupEst_E", "CapTermAreica", "Uenergia", "Km"):
+            unit = "m² K/W" if field.startswith("Res") else "W/(m² K)" if field == "Uenergia" else "kJ/(m² K)"
+            provenance.add("thermal", field, "1-StrOpache", field, key, construction[field], unit, construction[field], unit,
+                           "building_description.opaque_constructions", limitation="Stored value; applicability to the hourly RC model varies.")
     for name in profiles:
         days = profiles[name]
-        unit = "W/m²" if name.endswith(("_sensible", "_latent")) else "°C" if name.endswith("setpoint") else "1"
+        latent = name.endswith("_latent") or name.startswith(("humidification", "dehumidification"))
+        unit = ("% RH" if name.startswith(("humidification", "dehumidification")) else "W/m²" if name.endswith(("_sensible", "_latent"))
+                else "°C" if name.endswith("setpoint") else "1")
         provenance.add("operation", name, "3-ZoneRisc-ProfiliOrari", "ValoreOra00..23", [day["id"] for day in days],
-                       [day["hours"] for day in days], unit, [day["hours"] for day in days], unit,
-                       "temperature_setpoints" if name in ("heating_setpoint", "cooling_setpoint") else "internal_gains" if not name.endswith("setpoint") else "",
-                       "expand by day of week; sensible occupancy multiplied by factor", "unsupported by the current implementation"
-                       if name.endswith("_latent") or name.startswith(("humidification", "dehumidification")) else "derived",
-                       "Latent/profile controls are retained for source traceability and outside this sensible benchmark."
-                       if name.endswith("_latent") or name.startswith(("humidification", "dehumidification")) else "")
+                       [day["hours"] for day in days], unit, [day["hours"] for day in days] if not latent else None, unit,
+                       "temperature_setpoints" if name in ("heating_setpoint", "cooling_setpoint") else "" if latent else "internal_gains",
+                       "retain source schedule" if latent else "expand by day of week; sensible occupancy multiplied by factor",
+                       "directly extracted" if latent else "derived",
+                       "Latent inputs are outside this sensible benchmark." if latent else "")
     provenance.add("operation", "outdoor air flow", "3-Locali", "CalcOraQve0", [r["ID"] for r in model["rooms"]],
                    airflows, "m³/h", sum(airflows) / volume, "h⁻¹", "ventilation.components[0].air_changes_per_hour",
                    "sum room flow and divide by net zone volume", "derived", "No separate infiltration flow identified.")
@@ -273,6 +295,18 @@ def map_building(model, metadata, source_name):
                    "construction.thermal_bridge_heat_W_K", status="assumed", limitation="Checked against Qtr_pt after simulation.")
     provenance.add("operation", "initialisation and warm-up", "local engine", "warmup_hours", "single zone", None, "", 744, "h",
                    "warmup_hours", "previous synthetic December at model initial temperature 20 °C", "assumed", "EC700 initial state unavailable.")
+    for field, unit in (("latitude", "deg"), ("longitude", "deg"), ("elevation", "m"), ("irradiance time offset", "h")):
+        provenance.add("weather", field, "PVGIS CSV", field, "header", metadata[field], unit, metadata[field], unit,
+                       "weather." + field, source=metadata["filename"])
+    provenance.add("weather", "clock", "0-Dati_Climatici_Orari; PVGIS CSV", "MM; GG; HH; time(UTC)", "all 8760 records",
+                   "UTC month/day/hour", "", year, "synthetic calendar year", "calendar_year",
+                   "retain UTC hour labels and map to project year without DST", "derived",
+                   "Calendar clock verified by climate data equality; proprietary solar timestamp convention remains unverified.")
+    provenance.add("thermal", "surface transfer coefficients", "local engine", "ISO 52016 Table 25", "all modelled surface nodes",
+                   None, "", {"h_ci": {"upwards": 5.0, "horizontal": 2.5, "downwards": 0.7}, "h_ri": 5.13,
+                                "outdoor_h_ce": 20.0, "outdoor_h_re": 4.14}, "W/(m² K)",
+                   "building_surface coefficient defaults", "assign according to boundary and internal heat-flow direction", "assumed",
+                   "Dynamic EC700 coefficient decomposition and Italian NA choices unavailable.")
     return {"building": building, "solver": solver, "weather": metadata, "ground": ground_inputs,
             "reported_cooling_setpoint_C": cool_set,
             "closure_schedules": windows, "calendar_year": year}, pd.DataFrame(provenance.rows)

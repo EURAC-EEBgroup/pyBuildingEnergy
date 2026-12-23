@@ -92,9 +92,27 @@ def week(rows):
 def report_text(path):
     """Flatten RTF for text checks. Embedded drawings are irrelevant to these checks."""
     source = path.read_text(encoding="cp1252", errors="replace")
+    source = re.sub(r"(?m)^[0-9a-fA-F]{40,}$", "", source)
     source = re.sub(r"\\'([\da-fA-F]{2})", lambda m: bytes.fromhex(m[1]).decode("cp1252", "replace"), source)
     source = re.sub(r"\\[a-zA-Z]+-?\d* ?|[{}]", " ", source)
     return " ".join(source.split())
+
+
+def report_openings(text):
+    pattern = r"Descrizione della finestra: (.*?) Codice: (W\d+) Caratteristiche del serramento"
+    matches = list(re.finditer(pattern, text))
+    openings = {}
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else match.end() + 10000
+        section = text[match.end():end]
+        areas = re.search(r"Area totale A w ([\d,]+) m 2 Area vetro A g ([\d,]+) m 2 Area telaio A f ([\d,]+) m 2", section)
+        if not areas:
+            raise ValueError(f"Missing glazing geometry for report opening {match.group(2)}")
+        gross, glass, frame = map(decimal, areas.groups())
+        if gross <= 0 or min(glass, frame) < 0 or abs(gross - glass - frame) > 0.002:
+            raise ValueError(f"Invalid report areas for opening {match.group(2)}")
+        openings[match.group(1)] = dict(code=match.group(2), area_m2=gross, glass_area_m2=glass, frame_area_m2=frame)
+    return openings
 
 
 def extract_geometry(connection, zone_id):
@@ -132,7 +150,7 @@ def extract_geometry(connection, zone_id):
         hole_area = sum(decimal(child["DimExpr"]) for child in openings[row["ID"]])
         if gross <= hole_area:
             raise ValueError(f"Invalid opaque net area for component {row['ID']}")
-        common = {"room_id": row["room_id"], "boundary": boundary,
+        common = {"room_id": row["room_id"], "boundary": boundary, "azimuth_ec700_deg": row["Azimuth"],
                   "azimuth_north_deg": (180 + row["Azimuth"]) % 360, "tilt_deg": row["Inclinazione"]}
         surfaces.append(dict(common, kind="opaque", id=row["ID"], construction_id=row["IDStr"],
                              gross_area_m2=gross, net_area_m2=gross - hole_area,
@@ -193,7 +211,8 @@ def extract_inputs(connection, report_path, zone_id=ZONE_ID):
                               (rules["ground_construction_id"],))
     return dict(geometry, zone=zone, conditioned_zone_count=1, rooms=rooms, hourly_inputs=inputs,
                 calculation_conditions=conditions, project=project, report_source=report_path.name,
-                report_inputs=rules, envelope_area_m2=envelope, ground_temperature_profiles=ground_profiles,
+                report_inputs=rules, report_openings=report_openings(report), envelope_area_m2=envelope,
+                ground_temperature_profiles=ground_profiles,
                 zone_profiles={key: week(rows) for key, rows in profiles.items()},
                 closure_profiles={key: {orientation: week(rows) for orientation, rows in directions.items()}
                                   for key, directions in closure_profiles.items()})
