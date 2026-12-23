@@ -2155,6 +2155,16 @@ def _apply_surface_heat_transfer_defaults(surface: dict) -> None:
             surface[key] = defaults[key]
 
 
+def _ground_soil_conductivity(building_object, conductivity):
+    if conductivity is None:
+        construction = building_object.get("building_parameters", {}).get("construction", {})
+        conductivity = construction.get("soil_conductivity_W_mK", 2.0)
+    conductivity = float(conductivity)
+    if not np.isfinite(conductivity) or conductivity <= 0:
+        raise ValueError("Soil conductivity must be finite and positive [W/(m K)]")
+    return conductivity
+
+
 def _uniform_slab_resistances(building_object):
     """Material and air-to-slab resistances for a homogeneous ground floor.
 
@@ -4162,14 +4172,14 @@ class ISO52016:
 
     @classmethod
     def Conductance_node_of_element(
-        cls, building_object, lambda_gr=2.0
+        cls, building_object, lambda_gr=None
     ) -> conductance_elements:
         """
         Calculation of the conductance between node "pli" and node "pli-1", as determined per type of construction
         element in 6.5.7 in W/m2K
 
         :param building_object: Building object create according to the method ``Building``or ``Buildings_from_dictionary``.
-        :param lambda_gr: hermal conductivity of ground [W/(m K)]. Default=2
+        :param lambda_gr: Soil conductivity [W/(m K)]. Defaults to the construction input or 2.
 
         .. note:: Required parameters of building_object:
 
@@ -4183,7 +4193,7 @@ class ISO52016:
 
         :return: h_pli_eli: conductance coefficient between nodes (W/m2K). *type*: np.array
         """
-        R_gr = 0.5 / lambda_gr  # thermal resistance of 0.5 m of ground [m2 K/W]
+        R_gr = 0.5 / _ground_soil_conductivity(building_object, lambda_gr)
         # Number of envelop building elements
         el_type = [surf["ISO52016_type_string"] for surf in building_object["building_surface"]]
         # Initialization of conductance coefficient calculation
@@ -4536,12 +4546,7 @@ class ISO52016:
 
         # ============================
         #
-        if lambda_gr is None:
-            construction = building_object["building_parameters"].get("construction", {})
-            lambda_gr = construction.get("soil_conductivity_W_mK", 2.0)
-        lambda_gr = float(lambda_gr)
-        if not np.isfinite(lambda_gr) or lambda_gr <= 0:
-            raise ValueError("Soil conductivity must be finite and positive [W/(m K)]")
+        lambda_gr = _ground_soil_conductivity(building_object, lambda_gr)
         R_gr = 0.5 / lambda_gr  # thermal resistance of 0.5 m of ground [m2 K/W]
 
         ground_temperature_model = _resolve_ground_temperature_model(
@@ -5766,9 +5771,7 @@ class ISO52016:
             if has_ground
             else None
         )
-        h_pli_eli = cls().Conductance_node_of_element(
-            building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
-        ).h_pli_eli
+        h_pli_eli = cls().Conductance_node_of_element(building_object).h_pli_eli
         kappa_pli_eli = cls().Areal_heat_capacity_of_element(building_object).kappa_pli_eli
         a_sol_pli_eli = cls().Solar_absorption_of_element(building_object).a_sol_pli_eli
 
@@ -7960,9 +7963,7 @@ class ISO52016:
             if has_ground
             else None
         )
-        h_pli_eli = cls().Conductance_node_of_element(
-            building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
-        ).h_pli_eli
+        h_pli_eli = cls().Conductance_node_of_element(building_object).h_pli_eli
         kappa_pli_eli = cls().Areal_heat_capacity_of_element(building_object).kappa_pli_eli
         a_sol_pli_eli = cls().Solar_absorption_of_element(building_object).a_sol_pli_eli
 
@@ -9200,9 +9201,7 @@ class ISO52016:
             #
             pbar.set_postfix({"Info": f"Calculating ground temperature"})
             pbar.update(1)
-            h_pli_eli = ISO52016().Conductance_node_of_element(
-                building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
-            ).h_pli_eli
+            h_pli_eli = ISO52016().Conductance_node_of_element(building_object).h_pli_eli
 
             pbar.set_postfix({"Info": f"Calculating conductance of elements"})
             pbar.update(1)
@@ -10792,9 +10791,7 @@ class ISO52016:
             #
             pbar.set_postfix({"Info": f"Calculating ground temperature"})
             pbar.update(1)
-            h_pli_eli = ISO52016().Conductance_node_of_element(
-                building_object, lambda_gr=getattr(t_Th, "soil_conductivity_W_mK", 2.0)
-            ).h_pli_eli
+            h_pli_eli = ISO52016().Conductance_node_of_element(building_object).h_pli_eli
 
             pbar.set_postfix({"Info": f"Calculating conductance of elements"})
             pbar.update(1)
