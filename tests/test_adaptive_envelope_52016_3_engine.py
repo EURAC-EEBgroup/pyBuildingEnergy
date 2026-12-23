@@ -9,12 +9,14 @@ cooling.  Annual energy needs [kWh] with the result of this implementation:
     =========================================  =========  =========
     fixed window (no adaptive element)           4417.2     6251.0
     adaptive, extended state = retracted state   4417.1     6251.1   (must equal the fixed window)
-    adaptive, roller blind extended g=0.10       4999.0     1681.8   (cooling -73 %, heating +13 %)
+    adaptive, roller blind extended g=0.10       4197.5     1764.8   (cooling -72 %, heating -5 %)
     =========================================  =========  =========
 
-The third row has no external reference: it documents the current result and
-the direction of the effect.  The agreement of the control logic with the EPB
-Center case study is checked in ``test_adaptive_envelope_52016_3_epb_case_study``.
+The third row verifies this fixture's engine result with reciprocal conductance.
+The former 4999.0 and 1681.8 kWh values used a state-dependent conductance on
+the outdoor row and a fixed one on the indoor row. The BREEZE Phase A3 report
+records the independent energy balance replay for both versions. The EPB
+Center control logic is checked in ``test_adaptive_envelope_52016_3_epb_case_study``.
 """
 
 import copy
@@ -48,7 +50,7 @@ EXTENDED = {"g_value": 0.10, "u_value": 1.5, "tau_v": 0.02}
 EXPECTED_KWH = {
     "fixed": (4417.2, 6251.0),
     "neutral": (4417.1, 6251.1),
-    "adaptive": (4999.0, 1681.8),
+    "adaptive": (4197.5, 1764.8),
 }
 
 
@@ -100,11 +102,11 @@ def test_retracted_equals_extended_gives_the_fixed_window(results):
     assert neutral_c == pytest.approx(fixed_c, abs=0.5)
 
 
-def test_adaptive_blind_cuts_cooling_and_raises_heating(results):
+def test_adaptive_blind_with_lower_extended_u_cuts_cooling_and_heating(results):
     fixed_h, fixed_c = _kwh(results["fixed"])
     adaptive_h, adaptive_c = _kwh(results["adaptive"])
     assert adaptive_c < 0.5 * fixed_c
-    assert adaptive_h > fixed_h
+    assert adaptive_h < fixed_h
 
 
 def test_hourly_state_columns_are_returned(results):
