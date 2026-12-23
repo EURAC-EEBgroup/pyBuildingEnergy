@@ -4026,6 +4026,20 @@ class ISO52016:
             or surface.get("adaptive_envelope") is not None
         )
 
+    @classmethod
+    def _dynamic_window_link(cls, surface, sim_df, tstep, h_inside, h_outside):
+        """Areal conductance of the single link shared by the two window nodes."""
+        _, _, u_value = cls._window_movable_shading_properties(surface, sim_df, tstep)
+        r_inside = 1.0 / h_inside if h_inside > 0 else 0.0
+        r_outside = 1.0 / h_outside if h_outside > 0 else 0.0
+        r_core = 1.0 / u_value - r_inside - r_outside
+        if r_core <= 0.0:
+            raise ValueError(
+                f"Window '{surface.get('name', '')}': closed/open U-value is incompatible "
+                "with its surface heat-transfer coefficients"
+            )
+        return 1.0 / r_core
+
     @staticmethod
     def _attach_adaptive_envelope(building_object, sim_df, profile_df):
         """Create the EN ISO 52016-3 context of the zone, if any window needs it."""
@@ -6434,6 +6448,15 @@ class ISO52016:
                 else:
                     air_B = None
 
+                links = h_pli_eli[:, Eli]
+                if surf.get("ISO52016_type_string") == "W" and cls._has_dynamic_window_state(surf):
+                    h_ri = _get(
+                        surf,
+                        "radiative_heat_transfer_coefficient_internal",
+                        _surface_heat_transfer_default_value(surf, "radiative_heat_transfer_coefficient_internal"),
+                    )
+                    links = (cls._dynamic_window_link(surf, sim_df, tstep, h_ci + h_ri, h_ce_tab + h_re_tab),)
+
                 for Pli in range(n_nodes):
                     ri = 1 + nodes.PlnSum[Eli] + Pli
                     R = _sys_row_from_surface_ri(ri)
@@ -6445,37 +6468,12 @@ class ISO52016:
 
                     # conduction to neighboring nodes
                     if Pli > 0:
-                        h = float(h_pli_eli[Pli - 1, Eli]) * A_s
+                        h = float(links[Pli - 1]) * A_s
                         r_prev = _sys_row_from_surface_ri(ri - 1)
                         A[R, R] += h
                         A[R, r_prev] -= h
                     if Pli < n_nodes - 1:
-                        # Windows have two nodes.  For Annex-G movable devices
-                        # their closed-state U-value changes the glass
-                        # conductance for this hourly matrix assembly.
-                        h_area = float(h_pli_eli[Pli, Eli])
-                        if (
-                            surf.get("ISO52016_type_string") == "W"
-                            and Pli == 0
-                            and cls._has_dynamic_window_state(surf)
-                        ):
-                            _, _, u_now = cls._window_movable_shading_properties(surf, sim_df, tstep)
-                            r_si = 1.0 / (h_ci + _get(
-                                surf,
-                                "radiative_heat_transfer_coefficient_internal",
-                                _surface_heat_transfer_default_value(
-                                    surf, "radiative_heat_transfer_coefficient_internal"
-                                ),
-                            ))
-                            r_se = 1.0 / (h_ce_tab + h_re_tab)
-                            r_core = 1.0 / u_now - r_si - r_se
-                            if r_core <= 0.0:
-                                raise ValueError(
-                                    f"Window '{surf.get('name', '')}': closed/open U-value is incompatible "
-                                    "with its surface heat-transfer coefficients"
-                                )
-                            h_area = 1.0 / r_core
-                        h = h_area * A_s
+                        h = float(links[Pli]) * A_s
                         r_next = _sys_row_from_surface_ri(ri + 1)
                         A[R, R] += h
                         A[R, r_next] -= h
@@ -9510,6 +9508,7 @@ class ISO52016:
                 _S_ve_nat_tstep = 0.0
                 _ahu_coll_tstep: dict = {}   # overwritten each while iteration; final value captured after loop
                 _vent_bdy_tstep = None
+                dynamic_window_links = {}
                 while iterate:
 
                     iterate = False
@@ -9730,6 +9729,15 @@ class ISO52016:
                         n_nodes = nodes.Pln[Eli]
                         if n_nodes == 0:  # adiabatic element
                             continue
+                        links = h_pli_eli[:, Eli]
+                        if Type_eli[Eli] == "EXT" and surface_types[Eli] == "W":
+                            surface = building_object["building_surface"][Eli]
+                            if cls._has_dynamic_window_state(surface):
+                                if Eli not in dynamic_window_links:
+                                    h_inside = heat_convective_elements_internal_t[Eli] + heat_radiative_elements_internal[Eli]
+                                    h_outside = heat_convective_elements_external[Eli] + heat_radiative_elements_external[Eli]
+                                    dynamic_window_links[Eli] = cls._dynamic_window_link(surface, sim_df, Tstepi, h_inside, h_outside)
+                                links = (dynamic_window_links[Eli],)
                         for Pli in range(n_nodes):
                             ri += 1
                             XTemp = (
@@ -9859,38 +9867,12 @@ class ISO52016:
                                     MatA[ri, ci] += 1 / t_Th.R_gr_ve
                             
                             if Pli > 0:
-                                MatA[ri, ci] += h_pli_eli[Pli - 1, Eli] # hpli-1,eli * teta,pli,eli,t
-                                MatA[ri, ci - 1] -= h_pli_eli[Pli - 1, Eli] # - hpli-1,eli * teta,pli-1,eli,t
-                            
+                                MatA[ri, ci] += links[Pli - 1]
+                                MatA[ri, ci - 1] -= links[Pli - 1]
+
                             if Pli < n_nodes - 1:
-                                h_pli = h_pli_eli[Pli, Eli]
-                                if (
-                                    isinstance(building_object, dict)
-                                    and Type_eli[Eli] == "EXT"
-                                    and building_object["building_surface"][Eli].get("ISO52016_type_string") == "W"
-                                    and Pli == 0
-                                    and cls._has_dynamic_window_state(building_object["building_surface"][Eli])
-                                ):
-                                    _, _, u_now = cls._window_movable_shading_properties(
-                                        building_object["building_surface"][Eli], sim_df, Tstepi
-                                    )
-                                    r_si = 1.0 / (
-                                        heat_convective_elements_internal_t[Eli]
-                                        + heat_radiative_elements_internal[Eli]
-                                    )
-                                    r_se = 1.0 / (
-                                        heat_convective_elements_external[Eli]
-                                        + heat_radiative_elements_external[Eli]
-                                    )
-                                    r_core = 1.0 / u_now - r_si - r_se
-                                    if r_core <= 0.0:
-                                        raise ValueError(
-                                            f"Window '{building_object['building_surface'][Eli].get('name', '')}': "
-                                            "closed/open U-value is incompatible with its surface heat-transfer coefficients"
-                                        )
-                                    h_pli = 1.0 / r_core
-                                MatA[ri, ci] += h_pli # hpli,eli * teta,pli,eli,t
-                                MatA[ri, ci + 1] -= h_pli # - hpli,eli * teta,pli+1,eli,t
+                                MatA[ri, ci] += links[Pli]
+                                MatA[ri, ci + 1] -= links[Pli]
                     
                     '''
                     Temperature calculation of:
@@ -11110,6 +11092,7 @@ class ISO52016:
                 _S_ve_nat_tstep = 0.0
                 _ahu_coll_tstep: dict = {}   # overwritten each while iteration; final value captured after loop
                 _vent_bdy_tstep = None
+                dynamic_window_links = {}
                 while iterate:
 
                     iterate = False
@@ -11330,6 +11313,15 @@ class ISO52016:
                         n_nodes = nodes.Pln[Eli]
                         if n_nodes == 0:  # adiabatic element
                             continue
+                        links = h_pli_eli[:, Eli]
+                        if Type_eli[Eli] == "EXT" and surface_types[Eli] == "W":
+                            surface = building_object["building_surface"][Eli]
+                            if cls._has_dynamic_window_state(surface):
+                                if Eli not in dynamic_window_links:
+                                    h_inside = heat_convective_elements_internal_t[Eli] + heat_radiative_elements_internal[Eli]
+                                    h_outside = heat_convective_elements_external[Eli] + heat_radiative_elements_external[Eli]
+                                    dynamic_window_links[Eli] = cls._dynamic_window_link(surface, sim_df, Tstepi, h_inside, h_outside)
+                                links = (dynamic_window_links[Eli],)
                         for Pli in range(n_nodes):
                             ri += 1
                             XTemp = (
@@ -11459,38 +11451,12 @@ class ISO52016:
                                     MatA[ri, ci] += 1 / t_Th.R_gr_ve
                             
                             if Pli > 0:
-                                MatA[ri, ci] += h_pli_eli[Pli - 1, Eli] # hpli-1,eli * teta,pli,eli,t
-                                MatA[ri, ci - 1] -= h_pli_eli[Pli - 1, Eli] # - hpli-1,eli * teta,pli-1,eli,t
-                            
+                                MatA[ri, ci] += links[Pli - 1]
+                                MatA[ri, ci - 1] -= links[Pli - 1]
+
                             if Pli < n_nodes - 1:
-                                h_pli = h_pli_eli[Pli, Eli]
-                                if (
-                                    isinstance(building_object, dict)
-                                    and Type_eli[Eli] == "EXT"
-                                    and building_object["building_surface"][Eli].get("ISO52016_type_string") == "W"
-                                    and Pli == 0
-                                    and cls._has_dynamic_window_state(building_object["building_surface"][Eli])
-                                ):
-                                    _, _, u_now = cls._window_movable_shading_properties(
-                                        building_object["building_surface"][Eli], sim_df, Tstepi
-                                    )
-                                    r_si = 1.0 / (
-                                        heat_convective_elements_internal_t[Eli]
-                                        + heat_radiative_elements_internal[Eli]
-                                    )
-                                    r_se = 1.0 / (
-                                        heat_convective_elements_external[Eli]
-                                        + heat_radiative_elements_external[Eli]
-                                    )
-                                    r_core = 1.0 / u_now - r_si - r_se
-                                    if r_core <= 0.0:
-                                        raise ValueError(
-                                            f"Window '{building_object['building_surface'][Eli].get('name', '')}': "
-                                            "closed/open U-value is incompatible with its surface heat-transfer coefficients"
-                                        )
-                                    h_pli = 1.0 / r_core
-                                MatA[ri, ci] += h_pli # hpli,eli * teta,pli,eli,t
-                                MatA[ri, ci + 1] -= h_pli # - hpli,eli * teta,pli+1,eli,t
+                                MatA[ri, ci] += links[Pli]
+                                MatA[ri, ci + 1] -= links[Pli]
                     
                     '''
                     Temperature calculation of:

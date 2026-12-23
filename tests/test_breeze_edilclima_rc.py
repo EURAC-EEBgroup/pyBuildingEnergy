@@ -1,6 +1,7 @@
 """Small independent checks for the legacy RC solver findings in BREEZE Phase A2."""
 
 from copy import deepcopy
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -8,7 +9,9 @@ import pytest
 
 from examples.breeze_edilclima.phase_a2_rc import RCTrace
 from pybuildingenergy.source.utils import ISO52016, SIGMA, _dynamic_external_radiative_h_and_ref, _sky_temperature_from_weather
-from tests.test_ventilation_boundary import _legacy_building, _patched_weather, _run_single_zone_engine
+from tests.test_ventilation_boundary import (
+    _legacy_building, _minimal_sim_df, _one_zone_building, _patched_weather, _run_single_zone_engine,
+)
 
 
 def run_probe(building, **kwargs):
@@ -40,17 +43,99 @@ def test_operative_control_uses_area_weighted_inside_temperatures():
     assert trace.matrix_max_abs_residual_W.max() < 1e-8
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Legacy shutter updates only the exterior node's link coefficient")
-def test_closed_shutter_should_use_reciprocal_conductance():
+def window(name, area, schedule=None, resistance=0.30):
+    opening = {"name": name, "type": "transparent", "boundary": "OUTDOORS", "area": area, "u_value": 4.0,
+               "g_value": 0.0, "thermal_capacity": 0.0, "sky_view_factor": 0.0,
+               "orientation": {"azimuth": 180, "tilt": 90}}
+    if schedule is not None:
+        opening["movable_shading"] = {
+            "type": "external_shutter", "closed": {"g_value": 0.0, "u_value": 1 / (0.25 + resistance)}, "control": schedule,
+        }
+    return opening
+
+
+@pytest.mark.parametrize("control_mode", ["standard", "ahu_causal"])
+def test_closed_shutter_should_use_reciprocal_conductance(control_mode):
     building = _legacy_building([])
-    door = dict(building["building_surface"][0], name="Door", type="transparent", area=2.0, u_value=4.0, g_value=0.0,
-                movable_shading={"type": "external_shutter", "closed": {"g_value": 0.0, "u_value": 1 / (0.25 + 0.30)},
-                                 "control": {"mode": "always_closed"}})
-    building["building_surface"] = [door]
-    _, trace, *_ = run_probe(building)
+    building["building_surface"] = [window("Door", 2.0, {"mode": "always_closed"})]
+    _, trace, *_ = run_probe(building, control_mode=control_mode)
     assert trace.matrix_max_abs_residual_W.max() < 1e-8
     assert trace.max_link_conductance_asymmetry_W_K.max() < 1e-8
     assert trace.whole_network_residual_W.abs().max() < 1e-8
+
+
+def test_shutter_links_follow_independent_opening_schedules():
+    building = _legacy_building([])
+    first = window("First", 2.0, {"mode": "schedule", "closed_start_hour": 2, "closed_end_hour": 5})
+    second = window("Second", 3.5, {"mode": "schedule", "closed_start_hour": 4, "closed_end_hour": 6}, resistance=0.16)
+    building["building_surface"] = [first, second]
+    # This counter catches recomputing the link in a second HVAC trial or node row.
+    with patch.object(ISO52016, "_dynamic_window_link", wraps=ISO52016._dynamic_window_link) as calls:
+        _, trace, temperatures, nodes = run_probe(building)
+    assert calls.call_count == 16
+    assert trace.max_link_conductance_asymmetry_W_K.max() < 1e-8
+    assert trace.whole_network_residual_W.abs().max() < 1e-8
+    for surface, closed in ((first, [2, 3, 4]), (second, [4, 5])):
+        inside, outside = (nodes.loc[nodes.surface.str.startswith(surface["name"]) & (nodes.side == side), "node"].iloc[0]
+                           for side in ("inside", "outside"))
+        u_value = np.full(len(temperatures), surface["u_value"])
+        u_value[closed] = surface["movable_shading"]["closed"]["u_value"]
+        h_link = surface["area"] / (1 / u_value - 1 / 7.63 - 1 / 24.14)
+        from_outside = 24.14 * surface["area"] * (-5 - temperatures[outside])
+        np.testing.assert_allclose(h_link * (temperatures[outside] - temperatures[inside]), from_outside, atol=1e-8)
+
+
+def test_solar_control_alternates_the_conductive_link_hour_by_hour():
+    building = _legacy_building([])
+    building["building_surface"] = [window("Opening", 2.0, {"mode": "solar", "solar_irradiance_threshold_W_m2": 100})]
+
+    def alternating_weather(n, t_out):
+        weather = _minimal_sim_df(n, t_out)
+        weather["I_sol_tot_SV"] = np.where(np.arange(n) % 2, 200.0, 0.0)
+        return weather
+
+    with patch("tests.test_ventilation_boundary._minimal_sim_df", new=alternating_weather):
+        _, trace, temperatures, _ = run_probe(building)
+    assert trace.max_link_conductance_asymmetry_W_K.max() < 1e-8
+    assert trace.whole_network_residual_W.abs().max() < 1e-8
+    inferred = 24.14 * (-5 - temperatures.node_1) / (temperatures.node_1 - temperatures.node_2)
+    film_r = 1 / 7.63 + 1 / 24.14
+    np.testing.assert_allclose(inferred, np.tile([1 / (0.25 - film_r), 1 / (0.55 - film_r)], 4), atol=1e-8)
+
+
+@pytest.mark.parametrize("schedule", [
+    {"mode": "schedule", "closed_start_hour": 10, "closed_end_hour": 12},
+    {"mode": "always_closed"},
+])
+def test_static_window_is_invariant_with_open_or_zero_resistance_shutter(schedule):
+    building = _legacy_building([])
+    building["building_surface"] = [window("Opening", 3.0)]
+    static, *_ = run_probe(deepcopy(building))
+    resistance = 0.0 if schedule["mode"] == "always_closed" else 0.3
+    building["building_surface"] = [window("Opening", 3.0, schedule, resistance)]
+    with_shutter, *_ = run_probe(building)
+    np.testing.assert_allclose(with_shutter[["Q_H", "T_air", "T_op"]], static[["Q_H", "T_air", "T_op"]], rtol=0, atol=1e-9)
+
+
+def test_multizone_window_matrix_uses_the_same_closed_link_on_both_rows():
+    building = _one_zone_building()
+    building["building"]["country"] = "IT"
+    building["building_surface"] = [dict(window("Opening", 2.5, {"mode": "always_closed"}), zone="zone1")]
+    matrices = []
+    solve = np.linalg.solve
+
+    def observe(matrix, rhs):
+        if matrix.shape == (3, 3):
+            matrices.append(matrix.copy())
+        return solve(matrix, rhs)
+
+    with _patched_weather(n=8), patch.object(np.linalg, "solve", new=observe):
+        ISO52016.simulate_envelope_multizone_free_floating(building, warmup_hours=0, use_profiles=False)
+    assert matrices
+    expected = -2.5 / (0.25 + 0.30 - 1 / 7.63 - 1 / 24.14)
+    for matrix in matrices:
+        assert matrix[1, 2] == pytest.approx(expected)
+        assert matrix[2, 1] == pytest.approx(expected)
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="Legacy Q_storage sums areal capacities as if each surface were 1 m²")
