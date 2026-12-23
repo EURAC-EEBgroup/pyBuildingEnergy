@@ -5,39 +5,13 @@ from collections import defaultdict
 from copy import deepcopy
 import json
 from pathlib import Path
-import re
 
 import numpy as np
 import pandas as pd
 
 from pybuildingenergy.source import utils
 
-from .extract import HERE, decimal, report_text, source_file, write_json
-
-
-# P2 and S2 are opposite directions of the same intermediate-floor assembly.
-REPORT_CODES = {1: "M1", 3: "S1", 10: "P1", 14: "S2", 16: "P2", 20: "M2"}
-
-
-def opaque_report(text):
-    starts = list(re.finditer(r"Descrizione della struttura: (.*?) Codice: ([MPS]\d+) Trasmittanza termica ([\d,]+)", text))
-    output = {}
-    for i, match in enumerate(starts):
-        end = starts[i + 1].start() if i + 1 < len(starts) else text.index("Descrizione della finestra:", match.end())
-        section = text[match.end():end]
-        code = match.group(2)
-        class_data = re.search(r"Classe della struttura (I|E|IE|D|M) - .*? Capacit. termica ([\d,]+) kJ/m 2 K", section)
-        films = dict(re.findall(r"Resistenza superficiale (interna|esterna) - - ([\d,]+)", section))
-        if class_data is None or films.keys() != {"interna", "esterna"}:
-            raise ValueError(f"Incomplete hourly mass or film rows for {code}")
-        output[code] = {
-            "U_W_m2K": decimal(match.group(3)), "class": class_data.group(1).lower(),
-            "capacity_kJ_m2K": decimal(class_data.group(2)),
-            "printed_Rsi_m2K_W": decimal(films["interna"]), "printed_Rse_m2K_W": decimal(films["esterna"]),
-        }
-    if output.keys() != set(REPORT_CODES.values()):
-        raise ValueError(f"Unexpected opaque construction report codes {sorted(output)}")
-    return output
+from .extract import HERE, REPORT_CODES, opaque_report, report_text, source_file, write_json
 
 
 def layer_properties(layers):
@@ -127,6 +101,36 @@ def audit(model, config, report):
     return pd.DataFrame(rows), pd.DataFrame(layer_rows)
 
 
+def ground_resistance_audit(model, config, table):
+    db = model["opaque_constructions"]["10"]
+    rsi, rse, conductivity = (db[key] for key in ("ResSupInt_E", "ResSupEst_E", "Condut_Terreno"))
+    slab = table.loc[table.report_code == "P1"].iloc[0]
+    r_ground = 0.5 / conductivity
+    rows = []
+    for label, floor_area, floor_r in (
+            ("report_geometry_layer_resistance", db["Area"], slab.material_R_m2K_W),
+            ("active_geometry_layer_resistance", config["ground"]["area_m2"], slab.material_R_m2K_W),
+            ("legacy_native_intermediate", config["ground"]["area_m2"], 5.3)):
+        legacy = label == "legacy_native_intermediate"
+        width = 2 * floor_area / db["Perimetro"]
+        thickness = db["Spess_Perim"] / 1000 + conductivity * (floor_r + rse + (0 if legacy else rsi))
+        if thickness < width:
+            u_ground = 2 * conductivity / (np.pi * width + thickness) * np.log1p(np.pi * width / thickness)
+        else:
+            u_ground = conductivity / (0.457 * width + thickness)
+        # The legacy helper subtracts its fixed floor R, then the actual hourly
+        # RC path adds its independently mapped slab resistance back in series.
+        virtual = 1 / u_ground - r_ground - (floor_r + 0.17 if legacy else 1 / slab.PBE_original_input_U_W_m2K)
+        u_assembled = 1 / (1 / slab.PBE_original_input_U_W_m2K + r_ground + virtual)
+        rows.append(dict(case=label, area_m2=floor_area, perimeter_m=db["Perimetro"], floor_R_m2K_W=floor_r,
+                         characteristic_width_m=width, equivalent_thickness_m=thickness,
+                         intermediate_U_W_m2K=u_ground, virtual_R_m2K_W=virtual, assembled_U_W_m2K=u_assembled))
+    rows.append(dict(case="benchmark_report_proxy", area_m2=config["ground"]["area_m2"],
+                     virtual_R_m2K_W=config["ground"]["virtual_resistance_m2K_W"],
+                     assembled_U_W_m2K=1 / slab.PBE_total_R_m2K_W))
+    return pd.DataFrame(rows)
+
+
 def audit_saved(phase_a, source, output):
     model = json.loads((phase_a / "building_description.json").read_text(encoding="utf-8"))
     config = json.loads((phase_a / "pybuildingenergy_input.json").read_text(encoding="utf-8"))
@@ -136,13 +140,14 @@ def audit_saved(phase_a, source, output):
     output.mkdir(parents=True, exist_ok=True)
     table.to_csv(output / "construction_audit.csv", index=False, float_format="%.9f", encoding="utf-8-sig")
     layers.to_csv(output / "layer_audit.csv", index=False, float_format="%.9f", encoding="utf-8-sig")
+    ground_resistance_audit(model, config, table).to_csv(output / "ground_resistance_audit.csv", index=False, float_format="%.9f")
     write_json(output / "report_opaque_inputs.json", report)
     return model, config, report, table
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase-a", type=Path, default=HERE / "output")
+    parser.add_argument("--phase-a", type=Path, default=HERE / "output" / "phase_a_original")
     parser.add_argument("--source", type=Path, default=HERE / "data" / "source")
     parser.add_argument("--output", type=Path, default=HERE / "output" / "phase_a2")
     args = parser.parse_args()

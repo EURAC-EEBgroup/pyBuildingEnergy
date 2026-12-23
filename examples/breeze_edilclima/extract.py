@@ -24,6 +24,8 @@ PROFILE_NAMES = {
     13: "dehumidification_setpoint", 14: "occupants_latent", 15: "appliances_latent",
 }
 BOUNDARIES = {1: "outdoors", 2: "ground", 8: "same_zone"}
+# P2 and S2 are opposite directions of the same intermediate-floor assembly.
+REPORT_CODES = {1: "M1", 3: "S1", 10: "P1", 14: "S2", 16: "P2", 20: "M2"}
 
 
 def write_json(path, value):
@@ -113,6 +115,27 @@ def report_openings(text):
             raise ValueError(f"Invalid report areas for opening {match.group(2)}")
         openings[match.group(1)] = dict(code=match.group(2), area_m2=gross, glass_area_m2=glass, frame_area_m2=frame)
     return openings
+
+
+def opaque_report(text):
+    starts = list(re.finditer(r"Descrizione della struttura: (.*?) Codice: ([MPS]\d+) Trasmittanza termica ([\d,]+)", text))
+    output = {}
+    for i, match in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else text.index("Descrizione della finestra:", match.end())
+        section = text[match.end():end]
+        code = match.group(2)
+        class_data = re.search(r"Classe della struttura (I|E|IE|D|M) - .*? Capacit. termica ([\d,]+) kJ/m 2 K", section)
+        films = dict(re.findall(r"Resistenza superficiale (interna|esterna) - - ([\d,]+)", section))
+        if class_data is None or films.keys() != {"interna", "esterna"}:
+            raise ValueError(f"Incomplete hourly mass or film rows for {code}")
+        output[code] = {
+            "U_W_m2K": decimal(match.group(3)), "class": class_data.group(1).lower(),
+            "capacity_kJ_m2K": decimal(class_data.group(2)),
+            "printed_Rsi_m2K_W": decimal(films["interna"]), "printed_Rse_m2K_W": decimal(films["esterna"]),
+        }
+    if output.keys() != set(REPORT_CODES.values()):
+        raise ValueError(f"Unexpected opaque construction report codes {sorted(output)}")
+    return output
 
 
 def extract_geometry(connection, zone_id):
@@ -211,7 +234,8 @@ def extract_inputs(connection, report_path, zone_id=ZONE_ID):
                               (rules["ground_construction_id"],))
     return dict(geometry, zone=zone, conditioned_zone_count=1, rooms=rooms, hourly_inputs=inputs,
                 calculation_conditions=conditions, project=project, report_source=report_path.name,
-                report_inputs=rules, report_openings=report_openings(report), envelope_area_m2=envelope,
+                report_inputs=rules, report_openings=report_openings(report), report_hourly_opaque=opaque_report(report),
+                envelope_area_m2=envelope,
                 ground_temperature_profiles=ground_profiles,
                 zone_profiles={key: week(rows) for key, rows in profiles.items()},
                 closure_profiles={key: {orientation: week(rows) for orientation, rows in directions.items()}

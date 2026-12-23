@@ -89,6 +89,18 @@ def test_ground_resistance_composes_to_report_equivalent_u(archive_case):
     assert 1 / resistance == pytest.approx(0.567)
 
 
+def test_opaque_mass_mapping_uses_explicit_report_fields(archive_case):
+    model, config, provenance, *_ = archive_case
+    by_id = {surface["name"]: surface for surface in config["building"]["building_surface"]}
+    expected = {1: ("class_ie", 412_000), 3: ("class_i", 351_840), 10: ("class_e", 485_500),
+                14: ("class_e", 269_750), 16: ("class_i", 269_750), 20: ("class_d", 36_040)}
+    for row in model["surfaces"]:
+        if row["kind"] == "opaque":
+            surface = by_id[f"opaque_{row['id']}"]
+            assert (surface["construction_class"], surface["thermal_capacity"]) == expected[row["construction_id"]]
+    assert provenance.query('parameter_name == "RC mass placement"').source_file.str.endswith(".RTF").all()
+
+
 def test_pvgis_alignment_and_reference_energy_checks(archive_case):
     _, config, _, weather, report, reference = archive_case
     assert weather.index.equals(reference.index)

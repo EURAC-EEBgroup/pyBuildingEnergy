@@ -7,6 +7,8 @@ import json
 import numpy as np
 import pandas as pd
 
+from .extract import REPORT_CODES
+
 
 def expand_week(week, index):
     values = np.asarray([row["hours"] for row in week], dtype=float)
@@ -72,7 +74,13 @@ def shutter_u_state(schedule, u_open, g_open):
             "control": {"mode": "schedule", "closed_start_hour": int(starts[0]), "closed_end_hour": int(ends[0])}}
 
 
-def map_surfaces(model, provenance):
+def report_mass(construction_id, boundary, report):
+    record = report[REPORT_CODES[construction_id]]
+    factor = 0.5 if boundary == "ADIABATIC" else 1.0
+    return {"construction_class": f"class_{record['class']}", "thermal_capacity": 1000 * factor * record["capacity_kJ_m2K"]}
+
+
+def map_surfaces(model, provenance, legacy_mass=False):
     rooms = {row["ID"]: row for row in model["rooms"]}
     report = model["report_inputs"]
     construction_u = report["report_construction_u_W_m2K"]
@@ -150,6 +158,8 @@ def map_surfaces(model, provenance):
                            external_emissivity=material["EmissSup"],
                            construction_class="class_i" if material["EditClasseElemento"] and material["ClasseElemento"] == 1 else "class_d",
                            internal_heat_flow_direction="upwards" if tilt < 45 else "horizontal")
+            if not legacy_mass:
+                surface.update(report_mass(key, boundary, model["report_hourly_opaque"]))
             if boundary == "GROUND":
                 surface["internal_heat_flow_direction"] = "downwards"
             provenance.add("thermal", "opaque U", "opaque construction report" if str(key) in construction_u else "1-StrOpache",
@@ -159,21 +169,31 @@ def map_surfaces(model, provenance):
                            "derived" if boundary == "GROUND" else "directly extracted",
                            f"Raw database Uenergia={material['Uenergia']:.6g}; exact hourly construction resistance unavailable.",
                            source=model["report_source"] if str(key) in construction_u else None)
-            provenance.add("thermal", "lumped RC mass", "1-StrOpache; 1-StrStrati", "Km; layers", key, material["Km"],
-                           "kJ/(m² K)", surface["thermal_capacity"], "J/(m² K)", f"{prefix}.thermal_capacity",
-                           f"{mass_basis}; multiply by {mass_factor:g}", "derived",
-                           "Half per internal face assumes opposite faces of the same assembly." if mass_factor == 0.5 else "")
-            provenance.add("thermal", "RC mass placement", "1-StrOpache", "ClasseElemento; EditClasseElemento", key,
-                           [material["ClasseElemento"], material["EditClasseElemento"]], "code; flag", surface["construction_class"],
-                           "", f"{prefix}.construction_class", "use distributed mass unless explicitly edited to class code 1",
-                           "assumed", "EC700 mass-class enum is unconfirmed; class I is an interpretation for the slab.")
+            if legacy_mass:
+                provenance.add("thermal", "RC mass", "1-StrOpache and 1-StrStrati", "Km and layers", key, material["Km"],
+                               "kJ/(m² K)", surface["thermal_capacity"], "J/(m² K)", f"{prefix}.thermal_capacity",
+                               f"{mass_basis}, multiply by {mass_factor:g}", "derived")
+                provenance.add("thermal", "RC mass placement", "1-StrOpache", "ClasseElemento and EditClasseElemento", key,
+                               [material["ClasseElemento"], material["EditClasseElemento"]], "code and flag", surface["construction_class"],
+                               "", f"{prefix}.construction_class", status="assumed", limitation="Historical Phase A mapping.")
+            else:
+                report_code = REPORT_CODES[key]
+                data = model["report_hourly_opaque"][report_code]
+                provenance.add("thermal", "RC mass", "Dati per calcolo orario", "Capacità termica", report_code, data["capacity_kJ_m2K"],
+                               "kJ/(m² K)", surface["thermal_capacity"], "J/(m² K)", f"{prefix}.thermal_capacity",
+                               f"multiply by 1000 × {mass_factor:g}", "derived", source=model["report_source"])
+                provenance.add("thermal", "RC mass placement", "Dati per calcolo orario", "Classe della struttura", report_code,
+                               data["class"].upper(), "ISO class", surface["construction_class"], "", f"{prefix}.construction_class",
+                               "translate the report class to the engine identifier", "derived",
+                               "Same-zone surfaces contribute capacity to the air node." if mass_factor == 0.5 else "",
+                               source=model["report_source"])
             for field, target in (("FattAssorbimento", "solar_absorptance"), ("EmissSup", "external_emissivity")):
                 provenance.add("thermal", target, "1-StrOpache", field, key, material[field], "1", surface[target], "1", f"{prefix}.{target}")
         surfaces.append(surface)
     return surfaces, windows
 
 
-def map_building(model, metadata, source_name):
+def map_building(model, metadata, source_name, legacy_mass=False):
     provenance = Provenance(source_name)
     zone, report, settings = (model[name] for name in ("zone", "report_inputs", "calculation_conditions"))
     ground = model["opaque_constructions"][report["ground_construction_id"]]
@@ -197,7 +217,7 @@ def map_building(model, metadata, source_name):
     if not all(r["CalcOraVentilazioneDatiNoti"] and not r["CalcOraEditN_min"] and not r["CalcOraEditQve0_min"]
                for r in model["rooms"]):
         raise ValueError("Room ventilation needs a case-specific mapping")
-    surfaces, windows = map_surfaces(model, provenance)
+    surfaces, windows = map_surfaces(model, provenance, legacy_mass)
     slab = next(s for s in surfaces if s["boundary"] == "GROUND")
     ueq = report["ground_equivalent_u_W_m2K"]
     ground_residual = 1 / ueq - 1 / slab["u_value"] - 0.5 / ground["Condut_Terreno"]

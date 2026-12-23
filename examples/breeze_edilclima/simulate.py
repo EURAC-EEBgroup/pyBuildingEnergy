@@ -1,6 +1,7 @@
 """Run the unmodified single-zone thermal solver with declared local boundaries."""
 
 from copy import deepcopy
+from contextlib import nullcontext
 from functools import partial
 from unittest.mock import patch
 
@@ -22,7 +23,7 @@ VARIANTS = {
 }
 
 
-def simulate(weather, config, variant="baseline"):
+def simulate(weather, config, variant="baseline", *, trace=None, prepared_weather=None):
     if variant not in VARIANTS:
         raise ValueError(f"Unknown simulation variant {variant}")
     building = deepcopy(config["building"])
@@ -33,8 +34,8 @@ def simulate(weather, config, variant="baseline"):
         for surface in building["building_surface"]:
             if surface["boundary"] == "ADIABATIC":
                 surface["thermal_capacity"] = 0.0
-    prepared = simulation_weather(weather, config, solar_hour_shift=float(variant == "solar_plus_1h"),
-                                  close_shutters=variant != "no_shutter_solar")
+    prepared = prepared_weather if prepared_weather is not None else simulation_weather(
+        weather, config, solar_hour_shift=float(variant == "solar_plus_1h"), close_shutters=variant != "no_shutter_solar")
     ground = config["ground"]
     native_ground = utils.ISO52016.Temp_calculation_of_ground
 
@@ -53,7 +54,8 @@ def simulate(weather, config, variant="baseline"):
     with (patch.object(utils, "Calculation_ISO_52010", return_value=utils.simdf_52010(sim_df=prepared)),
           patch.object(utils.ISO52016, "Temp_calculation_of_ground", side_effect=ground_boundary),
           patch.object(generate_profile, "HourlyProfileGenerator", new=make_profile),
-          patch.object(utils, "tqdm", new=partial(utils.tqdm, disable=True))):
+          patch.object(utils, "tqdm", new=partial(utils.tqdm, disable=True)),
+          trace.capture() if trace is not None else nullcontext()):
         hourly, _ = utils.ISO52016.Temperature_and_Energy_needs_calculation(building, weather_source="pvgis", **options)
     if not hourly.index.equals(weather.index):
         raise ValueError("Solver output is misaligned with the annual weather index")
