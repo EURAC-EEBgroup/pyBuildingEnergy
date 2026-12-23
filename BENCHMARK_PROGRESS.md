@@ -48,3 +48,7 @@
 - Corrected one-at-a-time changes were +910.39 kWh for material R with library films, −865.84 kWh for TARP convection, −2,094.98 kWh for the fully convective limit, +690.16 kWh for native ground, +656.96 kWh for PVGIS-based dynamic longwave, and −907.87 kWh for explicit same-zone faces. The report-based ground proxy and operative control remain in the comparison case.
 - [Phase A2 report](examples/breeze_edilclima/PHASE_A2_REPORT.md) links the construction audit, common-hour diagnostics, RC nodes and balance files, full sensitivity series and EC700 opaque solar outliers. The remaining ENEA questions are the active hourly film and ground settings, interior face coupling, output boundaries and unusual dawn solar values, and the November start-up conditions.
 - Phase A2 benchmark and synthetic suites passed 15 tests. The related existing mass-class and thermal-capacity suites raised the total to 37 passing tests, with three strict expected failures for the identified legacy issues. Reproduce the archived result, corrected mapping and diagnostics with the commands in the [benchmark README](examples/breeze_edilclima/README.md).
+
+## Phase A3 engine corrections | 23 December 2026
+
+- Dedicated branch `benchmark/breeze-phase-a3` starts at `ce30fce`. Phase A, Phase A2, their sensitivities and the EC700 cache are kept at their existing paths. The new runner reads the corrected Phase A2 input and writes separate per-engine case directories under `output/phase_a3/`, with original input hashes and engine-source provenance.

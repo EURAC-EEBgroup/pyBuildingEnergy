@@ -32,7 +32,10 @@ class RCTrace:
         self.temperatures = []
         self.node_residuals = []
         self.timestamps = []
-        self.core = utils.ISO52016._Temperature_and_Energy_needs_calculation_core.__func__.__code__
+        self.cores = {
+            utils.ISO52016._Temperature_and_Energy_needs_calculation_core.__func__.__code__,
+            utils.ISO52016._Temperature_and_Energy_needs_calculation_core_ahu_causal.__func__.__code__,
+        }
 
     @contextmanager
     def capture(self):
@@ -41,14 +44,14 @@ class RCTrace:
 
         def capture_rhs(matrix, rhs):
             frame = sys._getframe(1)
-            if frame.f_code is self.core:
+            if frame.f_code in self.cores:
                 self.rhs = rhs.copy()
                 self.step = frame.f_locals["Tstepi"]
             return solve(matrix, rhs)
 
         def capture_state(*args, **kwargs):
             frame = sys._getframe(1)
-            if frame.f_code is not self.core or frame.f_locals["Tstepi"] != self.step:
+            if frame.f_code not in self.cores or frame.f_locals["Tstepi"] != self.step:
                 raise RuntimeError("The RC probe requires the legacy single-zone solve and its post-solve flux call")
             self.record(frame.f_locals)
             return ground_flux(*args, **kwargs)
