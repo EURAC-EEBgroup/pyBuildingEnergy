@@ -11,6 +11,7 @@ from examples.breeze_edilclima.extract import (
 )
 from examples.breeze_edilclima.mapping import expand_week, in_season, map_building
 from examples.breeze_edilclima.report import metrics
+from examples.breeze_edilclima.systems import account_from_reference, active_systems, read_report_accounting
 from examples.breeze_edilclima.weather import compare_climate, load_pvgis, simulation_weather
 
 
@@ -101,3 +102,19 @@ def test_pvgis_alignment_and_reference_energy_checks(archive_case):
     assert solar.index[-8760:].equals(reference.index)
     assert solar.index[0] == pd.Timestamp("2025-12-01")
     assert "I_sol_tot_HOR" in solar and "W_opening_1000" in solar
+
+
+@pytest.mark.parametrize("pattern", ["*Dinamico*", "*APE*"])
+def test_system_join_and_carrier_weighting(archive_case, pattern):
+    source = HERE / "data" / "source"
+    with database(source_file(source, f"{pattern}.E0001")) as connection:
+        systems = active_systems(connection)
+    assert systems["boiler"]["CombDescr"] == "Metano"
+    assert systems["boiler"]["ID_Impianto"] == systems["circuit"]["ID_Impianto"]
+    assert systems["dhw_zone"]["ID_ImpiantoACS"] == systems["superplant"]["ID"]
+    assert systems["boiler_analytical"]["PotUtileNominale"] == pytest.approx(24.21)
+    report = read_report_accounting(source_file(source, f"{pattern}.RTF"))
+    assert report["report_DHW_l_day_by_month"] == [138.0] * 12
+    result = account_from_reference(systems, report)
+    assert abs(result["total_primary_difference_kWh"]) <= result["total_primary_rounding_bound_kWh"]
+    assert abs(result["CO2_difference_kg"]) <= result["CO2_rounding_bound_kg"]
