@@ -1,0 +1,11 @@
+{
+  "report_checks": ["95,16", "302,28", "424,63", "322,38", "dal 01 novembre al 15 aprile", "PROFILO BREEZE", "1,278", "1,889", "1,212", "0,567"],
+  "heating_season_start": "11-01",
+  "heating_season_end_inclusive": "04-15",
+  "ground_construction_id": 10,
+  "ground_equivalent_u_W_m2K": 0.567,
+  "report_construction_u_W_m2K": {"1": 1.278, "3": 1.889, "10": 1.212},
+  "report_opaque_codes": {"1": "M1", "3": "S1", "10": "P1"},
+  "explicit_thermal_bridge_W_K": 0,
+  "active_cooling": false
+}
