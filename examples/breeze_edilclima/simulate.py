@@ -1,4 +1,4 @@
-"""Run the unmodified single-zone thermal solver with declared local boundaries."""
+"""Run the selected single-zone thermal solver with declared local boundaries."""
 
 from copy import deepcopy
 from contextlib import nullcontext
@@ -18,7 +18,7 @@ VARIANTS = {
     "air_control": "Change the thermostat variable to air temperature",
     "solar_plus_1h": "Advance sun position by one hour without moving weather or schedules",
     "no_shutter_solar": "Keep curtain and thermal shutter state but transmit solar through the shutter",
-    "native_ground": "Use the library's ISO 13370 ground calculation with its fixed floor resistance",
+    "native_ground": "Use the selected engine's native ground boundary",
     "without_internal_mass": "Remove same-zone partitions and floors from the lumped thermal capacity",
 }
 

@@ -19,7 +19,8 @@ from .simulate import simulate
 from .weather import load_pvgis
 
 
-def run(case, phase_a, phase_a2, source, output, native_ground=False, engine_revision=None):
+def run(case, phase_a, phase_a2, source, output, native_ground=False, engine_revision=None,
+        native_reference=None):
     inputs = phase_a2 / "corrected_pybuildingenergy_input.json"
     config = json.loads(inputs.read_text(encoding="utf-8"))
     reference = read_hourly(phase_a / "edilclima_hourly_reference.csv")
@@ -56,13 +57,26 @@ def run(case, phase_a, phase_a2, source, output, native_ground=False, engine_rev
     # unless the historical native-ground variant lacks a saved RC trace.
     a2_trace_file = phase_a2 / "corrected_energy_balance.csv"
     runs, traces = {case: result}, {case: trace}
-    if not native_ground:
+    additional_sources = []
+    if native_ground and native_reference is not None:
+        hourly_file = native_reference / "hourly.csv"
+        trace_file = native_reference / "ground_only_energy_balance.csv"
+        replay = read_hourly(hourly_file)
+        replay_trace = read_hourly(trace_file)
+        if not replay.index.equals(weather.index) or not replay_trace.index.equals(weather.index):
+            raise ValueError("The A2 native temperature replay has a different hourly index")
+        np.testing.assert_allclose(replay.Q_H, a2_heating, rtol=0, atol=2e-6)
+        runs["A2_native_ground"] = replay
+        traces["A2_native_ground"] = replay_trace
+        additional_sources.extend([hourly_file, trace_file, native_reference / "manifest.json"])
+    elif not native_ground:
         a2_trace = read_hourly(a2_trace_file)
         # Phase A2 only changed mass in this reference. Its solar and weather
         # forcing are identical to the preserved Phase A solver inputs.
         a2_forcing = read_hourly(phase_a / "pybuildingenergy_hourly.csv")[["Q_solar_gains", "T_ext"]]
         runs["A2_corrected"] = a2_forcing.assign(Q_H=a2_heating)
         traces["A2_corrected"] = a2_trace
+        additional_sources.extend([a2_trace_file, phase_a / "pybuildingenergy_hourly.csv"])
     common, quantities = common_hours(reference, weather_audit, runs, traces, capacity)
     common.to_csv(output / "common_hours.csv", float_format="%.10f")
     quantities.to_csv(output / "common_hour_metrics.csv", index=False, float_format="%.10f")
@@ -88,7 +102,8 @@ def run(case, phase_a, phase_a2, source, output, native_ground=False, engine_rev
         "engine_revision": engine_revision or harness_revision, "engine": source_manifest([Path(utils.__file__)]),
         "python": platform.python_version(), "ground": "native" if native_ground else "preserved A2 proxy",
         "sources": source_manifest([inputs, phase_a / "edilclima_hourly_reference.csv", phase_a / "weather_hourly_audit.csv",
-                                    phase_a / "run_manifest.json", phase_a2 / "phase_a2_manifest.json", a2_heating_file, weather_file])})
+                                    phase_a / "run_manifest.json", phase_a2 / "phase_a2_manifest.json", a2_heating_file,
+                                    weather_file, *additional_sources])})
     print(f"{case}: {heat.sum() / 1000:,.6f} kWh, peak {heat.max():,.2f} W, "
           f"physical closure {max(np.abs(trace.whole_network_residual_W)):.6g} W", flush=True)
 
@@ -101,6 +116,8 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, default=HERE / "data" / "source")
     parser.add_argument("--output", type=Path, default=HERE / "output" / "phase_a3")
     parser.add_argument("--engine-revision", help="Git revision or composition of an isolated engine checkout")
+    parser.add_argument("--native-reference", type=Path, help="directory containing a Phase A2 native ground replay")
     args = parser.parse_args()
     run(args.case, args.phase_a, args.phase_a2, args.source, args.output,
-        native_ground=args.case in ("ground_only", "combined_native"), engine_revision=args.engine_revision)
+        native_ground=args.case in ("ground_only", "combined_native"), engine_revision=args.engine_revision,
+        native_reference=args.native_reference)
