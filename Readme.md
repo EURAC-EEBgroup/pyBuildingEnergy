@@ -238,6 +238,9 @@ simplifications are explained in
   zone air temperature (EnergyPlus-style thermostat, as required by ASHRAE 140).
 - `construction_class` can be set per surface (ISO 52016-1 Table B.13); the
   building-level value remains the fallback.
+- `same_zone_internal_elements` optionally resolves paired same-zone walls
+  and floors with insulated cuts in the hourly single-zone solver. The
+  default retains lumped capacity. [Configuration and limits](examples/breeze_edilclima/README.md#explicit-same-zone-internal-elements)
 - Windows: the transmitted solar gain applies the correction factor F_w of
   Formula E.3 (`solar_transmittance_correction_factor`, default 0.90) and the
   window's own `frame_area_fraction`; transparent elements have solar

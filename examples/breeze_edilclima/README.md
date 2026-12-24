@@ -119,6 +119,63 @@ print(trace.loc[result.index, ["whole_network_residual_W", "max_link_conductance
 '@ | & $python -
 ```
 
+## Explicit same-zone internal elements
+
+The hourly single-zone building dictionary accepts a top-level `same_zone_internal_elements` mapping alongside `building`, `building_parameters` and `building_surface`. The library defaults to `legacy_lumped`. Select `explicit_midplane` to resolve verified paired opaque patches in the standard or causal AHU path. Keep each occurrence separate from its reusable construction type.
+
+The following example adds two 2 m² room faces and one 2 m² physical wall:
+
+```json
+{
+  "same_zone_internal_elements": {
+    "mode": "explicit_midplane",
+    "zone_id": "zone1",
+    "air_furniture_capacity_basis": "excludes_explicit_assemblies",
+    "assemblies": [{
+      "id": "wall-17",
+      "construction_id": "solid-150",
+      "source": "Paired net patch from room geometry",
+      "zone_id": "zone1",
+      "area_m2": 2.0,
+      "capacity_basis": "layer_derived",
+      "cut": {"rule": "depth", "depth_from_a_m": 0.075, "source": "Symmetric stack"},
+      "layers_a_to_b": [{
+        "thickness_m": 0.15,
+        "conductivity_W_mK": 0.5,
+        "density_kg_m3": 1200,
+        "specific_heat_J_kgK": 800
+      }],
+      "faces": {
+        "a": {
+          "id": "wall-17-a",
+          "area_m2": 2.0,
+          "orientation": {"tilt": 90, "azimuth": 0},
+          "heat_flow_direction": "horizontal",
+          "construction_class": "class_d",
+          "class_source": "Uniform uninsulated solid"
+        },
+        "b": {
+          "id": "wall-17-b",
+          "area_m2": 2.0,
+          "orientation": {"tilt": 90, "azimuth": 180},
+          "heat_flow_direction": "horizontal",
+          "construction_class": "class_d",
+          "class_source": "Uniform uninsulated solid"
+        }
+      }
+    }]
+  }
+}
+```
+
+- Each physical patch must have exactly two faces, with unique IDs and matching net areas. Resolve openings and overlapping one-to-many pairs in the supplied geometry first. Use `heat_flow_direction` of `horizontal`, `upwards` or `downwards` for the room film. Optional face fields `source_id` and `room_id` carry input provenance.
+- If a face replaces an existing lump, use `replaces_legacy_surface` with that surface's unique `name`. The full net area must match. Subdivide a legacy surface before mapping multiple replacement patches. Supply fresh full construction properties and ensure the `c_int_per_A_us` air/furniture factor excludes those assemblies. Unreferenced legacy lumps remain in the air budget.
+- For a layered stack, supply properties in SI units and order from a to b. Choose a documented `depth` or use `mass_median` to cut at half cumulative dry mass. The latter is a modelling convention. For `class_based` capacity, provide `capacity_source`, `full_capacity_J_m2K` and `capacity_J_m2K` on each face. Use local construction classes for the cut-to-room portions. With no layers, the `class_based` route requires `cut.rule = "supplied_split"`, `full_resistance_m2K_W` and `resistance_m2K_W` per face. The ledger reports the model capacity and, where available, the layer-derived capacity.
+- The option supports solid opaque branches with the five-node ISO conductance and capacity distribution. It requires a common nonnegative room longwave coefficient on all active faces. The defaults use 5.13 W/(m² K). Optional per-face film overrides use the existing internal coefficient field names. Custom `interior_solar_distribution` and multizone dispatch are unsupported.
+- In explicit mode, hourly results include `Q_same_zone_internal_storage_W` and `Q_same_zone_internal_max_balance_residual_W`. The calculation exposes the assembly ledger, removed lumps, face-to-row mapping and radiant area in `hourly.attrs["same_zone_internal_elements"]`. Save these attributes separately when exporting to CSV.
+
+Run the local synthetic reference cases with `python -m pytest tests/test_iso52016_same_zone_internal.py`. The [A4b report](PHASE_A4_REPORT.md) records the verified methods and Rome pairing gaps.
+
 ## Outputs
 
 The default results directory is `examples/breeze_edilclima/output/`. Source files, derived inputs and full results are held locally in Git-ignored directories.
