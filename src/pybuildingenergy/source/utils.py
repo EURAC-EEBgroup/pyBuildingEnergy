@@ -32,6 +32,12 @@ from .ventilation import (
 from .functions import *
 from .adaptive_envelope_52016_3 import AdaptiveEnvelopeContext, has_adaptive_envelope
 from .daylight_control import lighting_step
+from .internal_surfaces import (
+    INSULATED_PARTITION,
+    InternalPartitionBalance,
+    prepare_same_zone_internal_elements,
+    reject_explicit_midplane_in_multizone,
+)
 from . import multizone_52016_1 as _mz52016
 from .unconditioned_zone_52016_1 import (
     UnconditionedZoneSet,
@@ -4204,7 +4210,8 @@ class ISO52016:
         el_type = [surf["ISO52016_type_string"] for surf in building_object["building_surface"]]
         # Initialization of conductance coefficient calculation
         h_pli_eli = np.zeros((4, len(el_type)))
-        U_eli = [surf["u_value"] for surf in building_object["building_surface"]]
+        U_eli = [None if kind == INSULATED_PARTITION else surf["u_value"]
+                 for surf, kind in zip(building_object["building_surface"], el_type)]
         R_c_eli = [0.0] * len(el_type)
         for surf in building_object["building_surface"]:
             _apply_surface_heat_transfer_defaults(surf)
@@ -4227,6 +4234,11 @@ class ISO52016:
 
         _ztu_set_for_resistance = UnconditionedZoneSet(building_object)
         for i in range(0, len(el_type)):
+            if el_type[i] == INSULATED_PARTITION:
+                # Equation (43) on the material path from the cut to the room.
+                R_core = building_object["building_surface"][i]["material_resistance_m2K_W"]
+                h_pli_eli[:, i] = np.array([6.0, 3.0, 3.0, 6.0]) / R_core
+                continue
             if el_type[i] == "AD":
                 R_c_eli[i] = float("inf")
             if R_c_eli[i] == 0.0:
@@ -4348,7 +4360,7 @@ class ISO52016:
                 # ISO 52016-1 6.5.7.3: a_sol = 0 for transparent elements; their solar
                 # gain enters only through g_gl (transmitted + inward-absorbed share).
                 solar_abs_elements[i] = 0.0
-            elif surf.get("ISO52016_type_string") in ("AD", "ADJ"):
+            elif surf.get("ISO52016_type_string") in ("AD", "ADJ", INSULATED_PARTITION):
                 solar_abs_elements[i] = 0.0
             else:  # Opaque element (0.6 = check_input default)
                 solar_abs_elements[i] = float(surf.get("solar_absorptance", 0.6))
@@ -4381,7 +4393,8 @@ class ISO52016:
         :return: aeral_heat_capacity: areal heat capacity of each facade element (type: *np.array*)
         """
         # Number of envelop building elements
-        el_type = [surf["ISO52016_type_string"] for surf in building_object["building_surface"]]
+        el_type = ["OP" if _surface_iso_type(surf) == INSULATED_PARTITION else surf["ISO52016_type_string"]
+                   for surf in building_object["building_surface"]]
         list_kappa_el = [0] * len(el_type)
         for i, surf in enumerate(building_object["building_surface"]):
             if "thermal_capacity" in surf:
@@ -4810,6 +4823,38 @@ class ISO52016:
         """
         return legacy_iso13789_coefficients(adj_zone, n_ue=n_ue, qui=qui)
 
+
+    @classmethod
+    def _aggregate_single_zone_surfaces(cls, building_object, internal_branches):
+        if not internal_branches:
+            return cls._aggregate_surfaces_by_direction(building_object)
+        surfaces = building_object["building_surface"]
+        nodes = cls.Number_of_nodes_element(building_object) if surfaces else None
+        active = [s for s, n in zip(surfaces, nodes.Pln) if n] if nodes is not None else []
+        key = "radiative_heat_transfer_coefficient_internal"
+        for branch in internal_branches:
+            _apply_surface_heat_transfer_defaults(branch)
+            azimuth, tilt = (branch["orientation"][k] for k in ("azimuth", "tilt"))
+            branch["ISO52016_orientation_string"] = _classify_surface_orientation(azimuth, tilt)
+        common = internal_branches[0][key]
+        area = 0.0
+        for surface in active + internal_branches:
+            surface_area = float(surface["area"])
+            if not np.isfinite(surface_area) or surface_area <= 0:
+                raise ValueError("explicit_midplane requires positive finite active face areas")
+            area += surface_area
+            if not np.isfinite(common) or common < 0 or surface[key] != common:
+                raise ValueError("explicit_midplane requires a common internal longwave coefficient")
+        if not np.isfinite(area):
+            raise ValueError("explicit_midplane requires finite total active face area")
+        aggregated = cls._aggregate_surfaces_by_direction(building_object)
+        surfaces = aggregated["building_surface"]
+        for surface, count in zip(surfaces, cls.Number_of_nodes_element(aggregated).Pln if surfaces else ()):
+            if count:
+                # Keep the validated common value exactly after area-weighted aggregation.
+                surface[key] = common
+        aggregated["building_surface"] = surfaces + internal_branches
+        return aggregated
 
     @classmethod
     def _aggregate_surfaces_by_direction(cls, building_object):
@@ -5257,6 +5302,7 @@ class ISO52016:
         """
         from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
 
+        reject_explicit_midplane_in_multizone(building_object)
         if validate and building_object.get("zones"):
             _mz_issues = _mz52016.validate_multizone_input(building_object)
             _mz52016.raise_on_errors(_mz_issues)
@@ -8221,6 +8267,7 @@ class ISO52016:
         Returns:
             hourly_hybrid, annual_hybrid, iterations_df
         """
+        reject_explicit_midplane_in_multizone(building_object)
         zones = building_object.get("zones", None)
         if not zones:
             zones = [
@@ -8656,6 +8703,11 @@ class ISO52016:
         ``frame_area_fraction`` of windows, ``side_fins`` and
         ``overhang_properties`` of shaded windows.
 
+        The optional top-level ``same_zone_internal_elements`` mapping selects
+        ``legacy_lumped`` (default) or ``explicit_midplane`` for paired opaque
+        constructions. Explicit branches require a common zone longwave
+        coefficient and an air/furniture factor that excludes their mass.
+
         :return: hourly results DataFrame (Q_H, Q_C [Wh], T_op, T_air, ...) and
             the annual summary.
         """
@@ -8886,6 +8938,11 @@ class ISO52016:
         """
 
         from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
+        building_object, internal_branches, internal_provenance = prepare_same_zone_internal_elements(
+            building_object, _surface_boundary_type
+        )
+        if internal_branches and not all(0 <= f <= 1 for f in (f_int_c, f_sol_c, f_H_c, f_C_c)):
+            raise ValueError("explicit_midplane requires convective fractions in [0, 1]")
         _sched = _make_sched_resolver(kwargs, iso16798_profiles)
         occupants_schedule_workdays = _sched("occupants_schedule_workdays", "occupants_schedule_workdays")
         occupants_schedule_weekend = _sched("occupants_schedule_weekend", "occupants_schedule_weekend")
@@ -9029,12 +9086,13 @@ class ISO52016:
                 surf["ISO52016_orientation_string"] = orientation_elements[i]
 
             # 2) Aggregate (once only) and recalculate helpers
-            building_object = ISO52016()._aggregate_surfaces_by_direction(building_object)
+            building_object = cls._aggregate_single_zone_surfaces(building_object, internal_branches)
 
             # 3) Reconstruct helpers after aggregation
             bui_eln = len(building_object["building_surface"])
             typology_elements = np.array([s["ISO52016_type_string"] for s in building_object["building_surface"]], dtype=object)
-            Type_eli = ["EXT" if t not in ("GR", "ADJ", "AD") else t for t in typology_elements]
+            Type_eli = ["EXT" if t not in ("GR", "ADJ", "AD", INSULATED_PARTITION) else t
+                        for t in typology_elements]
             orientation_elements = np.array([s["ISO52016_orientation_string"] for s in building_object["building_surface"]], dtype=object)
             heat_convective_elements_internal = np.array(
                     [s["convective_heat_transfer_coefficient_internal"] for s in building_object["building_surface"]],
@@ -9086,7 +9144,8 @@ class ISO52016:
             Theta_old = 20 * np.ones(nodes.Rn)
             VecB = 20 * np.ones((nodes.Rn, 3))
 
-            surf_has_node = np.array([nodes.Pln[Eli] > 0 for Eli in range(bui_eln)], dtype=bool)
+            surf_has_node = np.asarray(nodes.Pln) > 0
+            active_faces = np.flatnonzero(surf_has_node)
             surf_int_row  = np.full(bui_eln, -1, dtype=int)
             surf_ext_row  = np.full(bui_eln, -1, dtype=int)
             for Eli in range(bui_eln):
@@ -9351,6 +9410,10 @@ class ISO52016:
                 C_state[ri_state] = float(kappa_pli_eli[Pli, Eli] * area_elements[Eli])
 
         # Previous state for storage (degC): initialized ONCE
+        internal_balance = InternalPartitionBalance(
+            internal_provenance, building_object["building_surface"], nodes, C_state,
+            area_int_surfaces_tot,
+        ) if internal_branches else None
         Theta_prev_state = np.full(nodes.Rn, 20.0, dtype=float)
 
         # --- new structures for TRASMISSIONS per element (only OP and W) ---
@@ -9427,6 +9490,8 @@ class ISO52016:
         I_sol_tot_el = np.zeros((_Tstepn_c2, bui_eln), dtype=float)
         F_sh_el      = np.ones((_Tstepn_c2, bui_eln), dtype=float)
         for _c2_Eli in range(bui_eln):
+            if Type_eli[_c2_Eli] == INSULATED_PARTITION:
+                continue
             _c2_ori  = orientation_elements[_c2_Eli]
             _c2_dif  = f"I_sol_dif_{_c2_ori}"
             _c2_dir  = f"I_sol_dir_w_{_c2_ori}"
@@ -9903,9 +9968,7 @@ class ISO52016:
                                 '''
                       
                                 Area_ratio = 0.0
-                                for Elk in range(bui_eln):
-                                    if nodes.Pln[Elk] == 0:
-                                        continue  # no internal node -> no radiative exchange with the zone
+                                for Elk in active_faces:
                                     Plk = nodes.Pln[Elk] - 1
                                     ck = 1 + nodes.PlnSum[Elk] + Plk
                                     Area_ratio += area_elements[Elk] / area_int_surfaces_tot
@@ -9954,12 +10017,12 @@ class ISO52016:
 
                     '''
                     ######## solve system of equations #######
-                    # --- Safe diagonal regularization (avoid read-only error) ---
-                    diag_min = max(1e-6, 1e-9 * np.linalg.norm(MatA, ord=np.inf))
-                    d = np.diag(MatA).copy()
-                    np.maximum(d, diag_min, out=d)
-                    np.fill_diagonal(MatA, d)
-                    # -------------------------------------------------------------
+                    if not internal_branches:
+                        # Keep the legacy diagonal regularization for legacy inputs.
+                        diag_min = max(1e-6, 1e-9 * np.linalg.norm(MatA, ord=np.inf))
+                        d = np.diag(MatA).copy()
+                        np.maximum(d, diag_min, out=d)
+                        np.fill_diagonal(MatA, d)
                     try:
                         theta = np.linalg.solve(MatA, VecB)
                     except np.linalg.LinAlgError:
@@ -9975,10 +10038,7 @@ class ISO52016:
                     # --- Mean Radiant Temperature (only internal surfaces) ---
                     Theta_int_r_mn[Tstepi, :] = 0.0
                     A_sum = 0.0
-                    for Eli in range(bui_eln):
-                        n_nodes_Eli = nodes.Pln[Eli]
-                        if n_nodes_Eli == 0:
-                            continue  # exclude AD and any surface without node
+                    for Eli in active_faces:
                         ri_surf = int(surf_int_row[Eli])
                         if ri_surf <= 0 or ri_surf >= VecB.shape[0]:
                             continue
@@ -10125,6 +10185,11 @@ class ISO52016:
                     else:  # solar radiation is not area-weighted (interior_solar_distribution)
                         q_rad_solar_per_area = (1.0 - f_sol_c) * phi_solar * _sol_flux_factor
                     q_rad_per_area = phi_rad_surf / area_int_surfaces_tot
+                    if internal_balance is not None:
+                        internal_balance.record(
+                            Theta_curr_state, dTheta_state, Dtime[Tstepi],
+                            heat_convective_elements_internal_t, T_rad, q_rad_per_area,
+                        )
                     q_ground = _single_zone_ground_flux_w(
                         bui_eln, nodes, surface_types, VecB, colB_act, area_elements,
                         heat_convective_elements_internal, heat_radiative_elements_internal,
@@ -10303,6 +10368,8 @@ class ISO52016:
         hourly_results["Q_solar_gains"] = np.asarray(_report_q_solar_gains_all, dtype=float)
         hourly_results["Q_internal_gains"] = np.asarray(_report_q_internal_gains_all, dtype=float)
         hourly_results["Q_storage"] = np.asarray(_report_q_storage_all, dtype=float)
+        if internal_balance is not None:
+            internal_balance.attach(hourly_results)
         hourly_results["Q_tr_total"] = np.asarray(_report_q_tr_total_all, dtype=float)
         hourly_results["Q_tr_opaque"] = np.asarray(_report_q_tr_opaque_all, dtype=float)
         hourly_results["Q_tr_window"] = np.asarray(_report_q_tr_window_all, dtype=float)
@@ -10461,6 +10528,11 @@ class ISO52016:
 
         """
         from .generate_profile import HourlyProfileGenerator, resolve_holiday_calendar  # lazy
+        building_object, internal_branches, internal_provenance = prepare_same_zone_internal_elements(
+            building_object, _surface_boundary_type
+        )
+        if internal_branches and not all(0 <= f <= 1 for f in (f_int_c, f_sol_c, f_H_c, f_C_c)):
+            raise ValueError("explicit_midplane requires convective fractions in [0, 1]")
         _sched = _make_sched_resolver(kwargs, iso16798_profiles)
         occupants_schedule_workdays = _sched("occupants_schedule_workdays", "occupants_schedule_workdays")
         occupants_schedule_weekend = _sched("occupants_schedule_weekend", "occupants_schedule_weekend")
@@ -10619,12 +10691,13 @@ class ISO52016:
                 surf["ISO52016_orientation_string"] = orientation_elements[i]
 
             # 2) Aggregate (once only) and recalculate helpers
-            building_object = ISO52016()._aggregate_surfaces_by_direction(building_object)
+            building_object = cls._aggregate_single_zone_surfaces(building_object, internal_branches)
 
             # 3) Reconstruct helpers after aggregation
             bui_eln = len(building_object["building_surface"])
             typology_elements = np.array([s["ISO52016_type_string"] for s in building_object["building_surface"]], dtype=object)
-            Type_eli = ["EXT" if t not in ("GR", "ADJ", "AD") else t for t in typology_elements]
+            Type_eli = ["EXT" if t not in ("GR", "ADJ", "AD", INSULATED_PARTITION) else t
+                        for t in typology_elements]
             orientation_elements = np.array([s["ISO52016_orientation_string"] for s in building_object["building_surface"]], dtype=object)
             heat_convective_elements_internal = np.array(
                     [s["convective_heat_transfer_coefficient_internal"] for s in building_object["building_surface"]],
@@ -10676,7 +10749,8 @@ class ISO52016:
             Theta_old = 20 * np.ones(nodes.Rn)
             VecB = 20 * np.ones((nodes.Rn, 3))
 
-            surf_has_node = np.array([nodes.Pln[Eli] > 0 for Eli in range(bui_eln)], dtype=bool)
+            surf_has_node = np.asarray(nodes.Pln) > 0
+            active_faces = np.flatnonzero(surf_has_node)
             surf_int_row  = np.full(bui_eln, -1, dtype=int)
             surf_ext_row  = np.full(bui_eln, -1, dtype=int)
             for Eli in range(bui_eln):
@@ -10943,6 +11017,10 @@ class ISO52016:
                 C_state[ri_state] = float(kappa_pli_eli[Pli, Eli] * area_elements[Eli])
 
         # Previous state for storage (degC): initialized ONCE
+        internal_balance = InternalPartitionBalance(
+            internal_provenance, building_object["building_surface"], nodes, C_state,
+            area_int_surfaces_tot,
+        ) if internal_branches else None
         Theta_prev_state = np.full(nodes.Rn, 20.0, dtype=float)
         # Causal controller state: previous-step operative/air/radiant temperatures.
         theta_air_prev_causal = 20.0
@@ -11021,6 +11099,8 @@ class ISO52016:
         I_sol_tot_el = np.zeros((_Tstepn_c2, bui_eln), dtype=float)
         F_sh_el      = np.ones((_Tstepn_c2, bui_eln), dtype=float)
         for _c2_Eli in range(bui_eln):
+            if Type_eli[_c2_Eli] == INSULATED_PARTITION:
+                continue
             _c2_ori  = orientation_elements[_c2_Eli]
             _c2_dif  = f"I_sol_dif_{_c2_ori}"
             _c2_dir  = f"I_sol_dir_w_{_c2_ori}"
@@ -11488,9 +11568,7 @@ class ISO52016:
                                 '''
                       
                                 Area_ratio = 0.0
-                                for Elk in range(bui_eln):
-                                    if nodes.Pln[Elk] == 0:
-                                        continue  # no internal node -> no radiative exchange with the zone
+                                for Elk in active_faces:
                                     Plk = nodes.Pln[Elk] - 1
                                     ck = 1 + nodes.PlnSum[Elk] + Plk
                                     Area_ratio += area_elements[Elk] / area_int_surfaces_tot
@@ -11539,12 +11617,12 @@ class ISO52016:
 
                     '''
                     ######## solve system of equations #######
-                    # --- Safe diagonal regularization (avoid read-only error) ---
-                    diag_min = max(1e-6, 1e-9 * np.linalg.norm(MatA, ord=np.inf))
-                    d = np.diag(MatA).copy()
-                    np.maximum(d, diag_min, out=d)
-                    np.fill_diagonal(MatA, d)
-                    # -------------------------------------------------------------
+                    if not internal_branches:
+                        # Keep the legacy diagonal regularization for legacy inputs.
+                        diag_min = max(1e-6, 1e-9 * np.linalg.norm(MatA, ord=np.inf))
+                        d = np.diag(MatA).copy()
+                        np.maximum(d, diag_min, out=d)
+                        np.fill_diagonal(MatA, d)
                     try:
                         theta = np.linalg.solve(MatA, VecB)
                     except np.linalg.LinAlgError:
@@ -11560,10 +11638,7 @@ class ISO52016:
                     # --- Mean Radiant Temperature (only internal surfaces) ---
                     Theta_int_r_mn[Tstepi, :] = 0.0
                     A_sum = 0.0
-                    for Eli in range(bui_eln):
-                        n_nodes_Eli = nodes.Pln[Eli]
-                        if n_nodes_Eli == 0:
-                            continue  # exclude AD and any surface without node
+                    for Eli in active_faces:
                         ri_surf = int(surf_int_row[Eli])
                         if ri_surf <= 0 or ri_surf >= VecB.shape[0]:
                             continue
@@ -11735,6 +11810,11 @@ class ISO52016:
                     else:  # solar radiation is not area-weighted (interior_solar_distribution)
                         q_rad_solar_per_area = (1.0 - f_sol_c) * phi_solar * _sol_flux_factor
                     q_rad_per_area = phi_rad_surf / area_int_surfaces_tot
+                    if internal_balance is not None:
+                        internal_balance.record(
+                            Theta_curr_state, dTheta_state, Dtime[Tstepi],
+                            heat_convective_elements_internal_t, T_rad, q_rad_per_area,
+                        )
                     q_ground = _single_zone_ground_flux_w(
                         bui_eln, nodes, surface_types, VecB, colB_act, area_elements,
                         heat_convective_elements_internal, heat_radiative_elements_internal,
@@ -11915,6 +11995,8 @@ class ISO52016:
         hourly_results["Q_solar_gains"] = np.asarray(_report_q_solar_gains_all, dtype=float)
         hourly_results["Q_internal_gains"] = np.asarray(_report_q_internal_gains_all, dtype=float)
         hourly_results["Q_storage"] = np.asarray(_report_q_storage_all, dtype=float)
+        if internal_balance is not None:
+            internal_balance.attach(hourly_results)
         hourly_results["Q_tr_total"] = np.asarray(_report_q_tr_total_all, dtype=float)
         hourly_results["Q_tr_opaque"] = np.asarray(_report_q_tr_opaque_all, dtype=float)
         hourly_results["Q_tr_window"] = np.asarray(_report_q_tr_window_all, dtype=float)

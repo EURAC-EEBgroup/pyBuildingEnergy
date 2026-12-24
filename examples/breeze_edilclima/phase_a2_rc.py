@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from pybuildingenergy.source import utils
+from pybuildingenergy.source.internal_surfaces import INSULATED_PARTITION
 
 
 def reciprocal_core_flux(temperature, left, right, conductance):
@@ -75,21 +76,23 @@ class RCTrace:
         self.left = []
         for surface_no, outer, inner, area in zip(self.surfaces, self.outer, self.inner, self.areas, strict=True):
             name = surfaces[surface_no]["name"]
+            outer_side = "cut" if state["Type_eli"][surface_no] == INSULATED_PARTITION else "outside"
             self.left.extend(range(outer, inner))
             self.node_areas[outer:inner + 1] = area
             for idx in range(outer, inner + 1):
                 cap = area * state["kappa_pli_eli"][idx - outer, surface_no]
                 self.capacity[idx] = cap
                 self.nodes.append({"node": f"node_{idx}", "surface": name,
-                                   "side": "outside" if idx == outer else "inside" if idx == inner else "core",
+                                   "side": outer_side if idx == outer else "inside" if idx == inner else "core",
                                    "local_node": idx - outer + 1, "area_m2": area, "capacity_J_K": cap})
         self.left = np.array(self.left, dtype=int)
         self.right = self.left + 1
         self.outdoors = np.array([state["Type_eli"][i] == "EXT" for i in self.surfaces])
         self.ground = np.array([state["Type_eli"][i] == "GR" for i in self.surfaces])
         self.types = np.array([state["surface_types"][i] for i in self.surfaces])
-        if not (self.outdoors | self.ground).all() or state["_sol_flux_factor"] is not None:
-            raise ValueError("The BREEZE probe expects exterior and ground faces with area-weighted solar gains")
+        cuts = self.types == INSULATED_PARTITION
+        if not (self.outdoors | self.ground | cuts).all() or state["_sol_flux_factor"] is not None:
+            raise ValueError("The BREEZE probe expects exterior, ground or insulated cuts with area-weighted solar gains")
 
     def record(self, state):
         if not self.nodes:
