@@ -114,3 +114,16 @@ def test_aggregated_adiabatic_capacity_independent_of_splitting():
     np.testing.assert_allclose(
         out_one["T_air"].to_numpy(), out_two["T_air"].to_numpy(), rtol=0.0, atol=1e-6
     )
+
+
+@pytest.mark.parametrize("control_mode", ["standard", "ahu_causal"])
+@pytest.mark.parametrize("boundary", ["INTERNAL", "INTERZONE"])
+def test_opaque_internal_boundary_matches_single_zone_lump(control_mode, boundary):
+    building = _building_with_adiabatic_floor(50000.0)
+    surface = building["building_surface"][-1]
+    surface.update(type="opaque", boundary="ADIABATIC", u_value=1.0)
+    expected = _run_single_zone_engine(copy.deepcopy(building), n=8, control_mode=control_mode)
+    surface["boundary"] = boundary
+    actual = _run_single_zone_engine(building, n=8, control_mode=control_mode)
+    np.testing.assert_allclose(actual[["T_air", "T_op", "Q_storage"]],
+                               expected[["T_air", "T_op", "Q_storage"]], atol=1e-9, rtol=0)

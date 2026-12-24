@@ -4135,8 +4135,8 @@ class ISO52016:
     def Number_of_nodes_element(cls, building_object) -> numb_nodes_facade_elements:
         """
         Calculation of the number of nodes for each element.
-        If OPACQUE, or ADIABATIC -> n_nodes = 5
-        If TRANSPARENT-> n_nodes = 2
+        Resolved opaque elements have five nodes and transparent elements have two.
+        Lumped adiabatic elements have no construction nodes.
 
         :param building_object: Building object create according to the method ``Building``or ``Buildings_from_dictionary``
         :return:
@@ -4155,7 +4155,13 @@ class ISO52016:
             surf_boundary = str(surf.get("boundary", "")).upper()
             if surf_type == "transparent":
                 Pln[i] = 2
-            elif surf_type == "adiabatic" or surf_boundary == "ADIABATIC":
+            elif (
+                surf_type == "adiabatic"
+                or surf_boundary == "ADIABATIC"
+                # Only the single-zone path classifies an INTERNAL partition as AD.
+                or (surf_type == "opaque" and _surface_iso_type(surf) == "AD"
+                    and _surface_boundary_type(surf) == "INTERNAL")
+            ):
                 Pln[i] = 0
         # Calculation fo number of nodes for each building element (wall, roof, window)
         PlnSum = np.array([0] * el_list)
