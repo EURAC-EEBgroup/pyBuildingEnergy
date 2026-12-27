@@ -5780,7 +5780,16 @@ class ISO52016:
         # Thermal bridges distributed by zone area share
         zone_area_vec = np.array([float(z.get("net_floor_area", 50.0)) for z in zones], dtype=float)
         zone_area_tot = float(np.sum(zone_area_vec)) if float(np.sum(zone_area_vec)) > 0 else 1.0
-        H_tb_tot = float(t_Th.thermal_bridge_heat) if (t_Th is not None and include_thermal_bridges) else 0.0
+        H_tb_tot = 0.0
+        if include_thermal_bridges:
+            if t_Th is not None:
+                H_tb_tot = float(t_Th.thermal_bridge_heat)
+            else:
+                # Explicit building-wide bridges also apply without a ground slab.
+                # Preserve zero when neither a total nor a length/psi pair is given.
+                H_tb_tot = _thermal_bridge_heat_transfer_coefficient(
+                    building_object, default_length_m=0.0, default_psi_W_mK=0.0,
+                )
         H_tb_zone = H_tb_tot * (zone_area_vec / zone_area_tot)
         C_air_zone = float(c_int_per_A_us) * zone_area_vec
         # Align with core behavior: adiabatic element capacity is lumped in zone air node once.
