@@ -3030,7 +3030,7 @@ class ISO52010:
         #
         location_info = weather_data[1]
         elevation = location_info["altitude"]
-        utcoffset_in_hours = int(location_info["TZ"])
+        utcoffset_in_hours = float(location_info["TZ"])  # half-hour zones, e.g. 5.5
         latitude_ = location_info["latitude"]
         longitude_ = location_info["longitude"]
 
@@ -3598,7 +3598,11 @@ def Calculation_ISO_52010(building_object, path_weather_file, weather_source="pv
         idx = pd.DatetimeIndex(sim_df.index)
         if idx.tz is None:
             idx = idx.tz_localize("UTC")
-        sim_df.index = idx.tz_convert(tz_name).tz_localize(None)
+        local_idx = idx.tz_convert(tz_name).tz_localize(None)
+        # The local time follows daylight saving time, so the sun position needs the offset of each
+        # row (floor: "hour of day" below drops the minutes of half-hour zones).
+        timezoneW = (local_idx.floor("h") - idx.tz_localize(None)).total_seconds().to_numpy() / 3600.0
+        sim_df.index = local_idx
     elif weather_source == "epw":
         idx = pd.DatetimeIndex(sim_df.index)
         if idx.tz is not None:
